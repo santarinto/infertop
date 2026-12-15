@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 sys.dont_write_bytecode = True
-from infertop import runtime  # noqa: E402
+from infertop import __version__, runtime  # noqa: E402
 from infertop.config import load_settings  # noqa: E402
 from infertop.render import display  # noqa: E402
 from infertop.services import history  # noqa: E402
@@ -119,6 +119,7 @@ def main():
     parser = argparse.ArgumentParser(prog="infertop", description=__doc__)
     argv = sys.argv[1:]
     ingest = argv[:1] == ["ingest"]
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("run_id", nargs="?")
     parser.add_argument("--history", action="store_true", help="inference trends and archived runs")
     parser.add_argument("--backfill", action="store_true", help="re-read every finished run (ingest)")

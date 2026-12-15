@@ -96,6 +96,11 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             runtime.configure(Settings(profile="missing"))
 
+    def test_version_flag(self):
+        env = cli_env({"HOME": str(self.home)})
+        out = subprocess.check_output(cli_cmd("--version"), env=env, text=True, timeout=15)
+        self.assertEqual(out.strip(), "infertop 0.1.0")
+
     def test_language_switch_and_cli_flag(self):
         self.assertEqual(i18n.get_lang(), "en")
         source = "No active run, waiting for a new one"

@@ -39,6 +39,24 @@ uv pip install -e ".[dev]"
 
 This installs the `infertop` console script and also enables `python -m infertop`.
 
+### Versioned local install
+
+`deploy/install-local.sh` installs the current checkout as an immutable version under `~/.local/share/infertop/versions/<version>-<shortsha>/`, each with its own `python3 -m venv` and a regular (non-editable) `pip install .`:
+
+```bash
+./deploy/install-local.sh
+which infertop
+infertop --version
+```
+
+It atomically switches the `~/.local/share/infertop/current` symlink to the new version, points `~/bin/infertop` at `current/bin/infertop`, keeps the last `3` versions and removes older ones. To switch back to the previous version:
+
+```bash
+./deploy/install-local.sh --rollback
+```
+
+Defaults can be overridden with environment variables: `INFERTOP_SOURCE_DIR` (checkout to install, default repo root), `INFERTOP_DATA_DIR` (base data directory), `INFERTOP_VERSIONS_DIR`, `INFERTOP_CURRENT_LINK`, `INFERTOP_BIN_DIR`, `INFERTOP_BIN_LINK`, `INFERTOP_HISTORY_FILE`, `INFERTOP_KEEP` (default `3`) and `PYTHON` (Python interpreter used to create the venv). Reinstalling an already installed `<version>-<sha>` reuses that directory.
+
 ## Quick start
 
 Point the tool at a runs directory (a directory whose immediate children are run directories containing `meta.json`):

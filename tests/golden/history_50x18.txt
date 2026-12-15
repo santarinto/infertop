@@ -15,4 +15,4 @@ acc df2 ·  llama.cpp ·  Strata ·  Maya ·
 
 
 
-? Help  v View  e PLE  b Base  p Prompt     50x18
+? Help  v View  e PLE  b Base  1..5 Pages   50x18

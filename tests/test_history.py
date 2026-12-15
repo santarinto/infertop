@@ -3248,8 +3248,10 @@ class HistoryPolishTests(unittest.TestCase):
         wide_rows, _ = display.frame({"history": data}, [], 3, 0, 24, 223)
         wide_footer = wide_rows[-1]
         wide_text = "".join(text for _, text, _ in wide_footer)
-        for hint in ("? Help", "v View", "e PLE", "b Base", "q Quit", "Tab Metrics"):
+        for hint in ("? Help", "v View", "e PLE", "b Base", "q Quit", "1..5 Pages"):
             self.assertIn(hint, wide_text)
+        for inactive in ("Tab Metrics", "p Prompt", "c Changes", "l Legacy", "i Details"):
+            self.assertNotIn(inactive, wide_text)
         self.assertTrue(any(text == "?" and color == display.KEY for _, text, color in wide_footer))
         self.assertTrue(any(color == display.STATUS_BAR for _, _, color in wide_footer))
         narrow_rows, _ = display.frame({"history": data}, [], 3, 0, 24, 50)
@@ -3258,6 +3260,25 @@ class HistoryPolishTests(unittest.TestCase):
         self.assertNotIn("q Quit", narrow_text)
         self.assertNotIn("Tab Metrics", narrow_text)
         self.assertLessEqual(max(len("".join(text for _, text, _ in row)) for row in narrow_rows), 50)
+
+    def test_status_bar_hints_are_contextual_per_view_and_mode(self):
+        self.run_at("status-run", 1, [("1", 1800, 100, "ok")])
+        history.ingest(self.root, self.db)
+        data = history.snapshot(self.root, self.db, view="project")
+        detailed_rows, _ = display.frame({"history": data}, [], 3, 0, 24, 223, summary=False)
+        detailed_text = "".join(text for _, text, _ in detailed_rows[-1])
+        for hint in ("? Help", "v View", "b Base", "p Prompt", "c Changes", "l Legacy", "s Sort",
+                     "Tab Metrics", "i Details", "j/k Select", "Enter Expand", "q Quit"):
+            self.assertIn(hint, detailed_text)
+        self.assertNotIn("e PLE", detailed_text)
+        summary_rows, _ = display.frame({"history": data}, [], 3, 0, 24, 223, summary=True)
+        summary_text = "".join(text for _, text, _ in summary_rows[-1])
+        self.assertNotIn("p Prompt", summary_text)
+        self.assertNotIn("s Sort", summary_text)
+        self.assertNotIn("e PLE", detailed_text)
+        history_only_rows, _ = display.frame({"history": data}, [], 3, 0, 24, 223, history_only=True)
+        history_only_text = "".join(text for _, text, _ in history_only_rows[-1])
+        self.assertNotIn("1..5 Pages", history_only_text)
 
     def test_theme_roles_fallbacks_and_no_color(self):
         self.assertEqual(theme.normalize_theme("tokyo-night"), "tokyo-night")

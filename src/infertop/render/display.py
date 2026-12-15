@@ -152,6 +152,7 @@ def footer_text(
     show_legacy=False,
     summary_ple="iq4_nl",
     glossary=True,
+    history_only=False,
 ):
     # Leave the bottom-right curses cell unused. Reserve quit before anything else.
     budget = max(0, width - 1)
@@ -165,48 +166,51 @@ def footer_text(
     if notice:
         prefix = ellipsize(notice, room - 2) if room > 2 else ""
     else:
-        full = f" {page + 1}/5   1 overview   2 plan   3 tail   4 history   5 quality"
-        compact = " 1 main  2 plan  3 tail  4 history  5 quality"
-        short = " 1  2  3  4  5"
+        navigation = "" if history_only else "1 overview   2 plan   3 tail   4 history   5 quality"
+        full = f" {page + 1}/5" + (f"   {navigation}" if navigation else "")
+        compact = "" if history_only else " 1 main  2 plan  3 tail  4 history  5 quality"
+        short = "" if history_only else " 1  2  3  4  5"
         if page == 3:
-            state = "ON" if base_only else "OFF"
-            view_full = tr("detailed" if summary else "summary")
-            view_compact = tr("details" if summary else "summary")
-            on_c, on_l = ("ON" if changed_only else "OFF"), ("ON" if show_legacy else "OFF")
-            ple_label = "ALL" if summary_ple == "all" else summary_ple.upper()
-            full = (
-                f" {page + 1}/5  overview plan tail history quality  v {view_full}  e PLE: {ple_label}"
-                f"  b base quants: {state}  p prompt≥{prompt_min}  c changes: {on_c}  l legacy: {on_l}"
-                f"  Tab metrics i details s sort"
-            )
-            compact += (
-                f"  v:{view_compact}  e:{ple_label}  b:{state}  p:{prompt_min}"
-                f"  c:{on_c}  l:{on_l}  Tab metrics  i details  s sort"
-            )
-            short = f" Tab  i  s b:{state} e:{ple_label} p:{prompt_min}"
-        compact += "  ?"
-        full += "   arrows scroll   ? help"
-        hints = tr("   |   no estimate   ~ estimate   |   refresh 2s")
-        prefix = next((p for p in (full + hints, full, compact, short) if len(p) + 2 <= room), "")
+            hints = _history_status_hints(summary=summary, history_only=history_only)
+            full = f" {page + 1}/5  " + "  ".join(f"{key} {label}" for key, label in hints)
+            compact = " " + "  ".join(f"{key}:{label}" for key, label in hints)
+            short = " " + " ".join(key for key, _label in hints[:4])
+        else:
+            compact += "  ?"
+            full += "   arrows scroll   ? help"
+            hints = tr("   |   no estimate   ~ estimate   |   refresh 2s")
+            prefix = next((p for p in (full + hints, full, compact, short) if len(p) + 2 <= room), "")
+            return prefix + ("  " if prefix else "") + suffix
+        prefix = next((p for p in (full, compact, short) if len(p) + 2 <= room), "")
     return prefix + ("  " if prefix else "") + suffix
 
 
-def _history_status_hints():
-    return (
-        ("?", tr("Help")),
-        ("v", tr("View")),
-        ("e", tr("PLE")),
-        ("b", tr("Base")),
-        ("p", tr("Prompt")),
-        ("c", tr("Changes")),
-        ("l", tr("Legacy")),
-        ("s", tr("Sort")),
-        ("Tab", tr("Metrics")),
-        ("i", tr("Details")),
-        ("j/k", tr("Select")),
-        ("Enter", tr("Expand")),
-        ("q", tr("Quit")),
-    )
+def _history_status_hints(summary=True, history_only=False):
+    if summary:
+        hints = [
+            ("?", tr("Help")),
+            ("v", tr("View")),
+            ("e", tr("PLE")),
+            ("b", tr("Base")),
+        ]
+    else:
+        hints = [
+            ("?", tr("Help")),
+            ("v", tr("View")),
+            ("b", tr("Base")),
+            ("p", tr("Prompt")),
+            ("c", tr("Changes")),
+            ("l", tr("Legacy")),
+            ("s", tr("Sort")),
+            ("Tab", tr("Metrics")),
+            ("i", tr("Details")),
+            ("j/k", tr("Select")),
+            ("Enter", tr("Expand")),
+        ]
+    if not history_only:
+        hints.append(("1..5", tr("Pages")))
+    hints.append(("q", tr("Quit")))
+    return tuple(hints)
 
 
 def footer_segments(
@@ -222,6 +226,7 @@ def footer_segments(
     show_legacy=False,
     summary_ple="iq4_nl",
     glossary=True,
+    history_only=False,
 ):
     """Styled bottom status line segments; history keeps '? Help' when truncating."""
     if page != 3:
@@ -237,6 +242,7 @@ def footer_segments(
             show_legacy=show_legacy,
             summary_ple=summary_ple,
             glossary=glossary,
+            history_only=history_only,
         )
         return [(text[:width].ljust(width), BAD if notice else BAND)]
     budget = max(0, width - 1)
@@ -245,22 +251,24 @@ def footer_segments(
         return [(text, BAD), (" " * max(0, budget - len(text)), STATUS_BAR)]
     segments = []
     used = 0
-    for index, (key, label) in enumerate(_history_status_hints()):
+    size_label = f"{width}x{height}"
+    reserve = len(size_label) + 1 if len(size_label) + 1 <= budget // 2 else 0
+    limit = budget - reserve
+    for index, (key, label) in enumerate(_history_status_hints(summary=summary, history_only=history_only)):
         piece = ([("  ", STATUS_BAR)] if index else []) + [
             (key, KEY),
             (" ", STATUS_BAR),
             (label, STATUS_BAR),
         ]
         size = sum(len(text) for text, _ in piece)
-        if used + size > budget:
+        if used + size > limit:
             break
         segments.extend(piece)
         used += size
     if not segments:
         text = "? Help"[:budget]
         return [(text, STATUS_BAR)]
-    size_label = f"{width}x{height}"
-    if budget - used >= len(size_label) + 2:
+    if reserve and budget - used >= len(size_label) + 1:
         segments.append((" " * (budget - used - len(size_label)), STATUS_BAR))
         segments.append((size_label, STATUS_BAR))
     else:
@@ -304,6 +312,7 @@ def frame(
     show_legacy=False,
     summary_ple="iq4_nl",
     glossary=True,
+    history_only=False,
 ):
     """Build a bounded frame. Every long list is reachable by scrolling."""
     height, width = max(1, height), max(1, width)
@@ -325,6 +334,7 @@ def frame(
         show_legacy=show_legacy,
         summary_ple=summary_ple,
         glossary=glossary,
+        history_only=history_only,
     ):
         put(height - 1, x, text, color)
     if width < 50 or height < 10:
@@ -808,6 +818,7 @@ def tui(
                         show_legacy=show_legacy,
                         summary_ple=summary_ple,
                         glossary=glossary,
+                        history_only=history_only,
                     )
                     focus = False
                 else:
@@ -826,6 +837,7 @@ def tui(
                         show_legacy=show_legacy,
                         summary_ple=summary_ple,
                         glossary=glossary,
+                        history_only=history_only,
                     )
                 rows = rows[:height]
                 rows[-1] = [(x, txt[: max(0, width - 1 - x)], color) for x, txt, color in rows[-1]]

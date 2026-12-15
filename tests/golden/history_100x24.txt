@@ -21,4 +21,4 @@ CYBER-Q4_K_M · 1gpu
 
 
 
-? Help  v View  e PLE  b Base  p Prompt  c Changes  l Legacy  s Sort  Tab Metrics  i Details
+? Help  v View  e PLE  b Base  1..5 Pages  q Quit                                            100x24

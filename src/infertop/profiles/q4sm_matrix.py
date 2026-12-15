@@ -1,7 +1,10 @@
 """Read the q4sm65 matrix's declared packs and live cell artifacts."""
 
+import contextlib
 import json
 import re
+from statistics import mean
+from typing import Any
 
 from infertop.i18n import tr
 from infertop.sources.timeline import LABEL, read
@@ -66,6 +69,229 @@ def pack_progress(folder, rows, active):
                 item["failures"] += row["state"] in ("fail", "stopped")
             item["active"] |= stage == active
     return list(packs.values())
+
+
+def _cell(stage):
+    """Classify a matrix cell: kind, pack and a workload variant."""
+    if m := SPEED.fullmatch(stage or ""):
+        return dict(kind="speed", pack=m[2], subtype=f"{m[1]}:{m[4]}")
+    if m := QUALITY.fullmatch(stage or ""):
+        return dict(kind="quality", pack=m[2], subtype=m[1])
+    return None
+
+
+def _averages(items):
+    """Duration averages from completed cells under progressively wider keys."""
+    maps: dict[str, Any] = {"specific": {}, "pack": {}, "subtype": {}, "kind": {}}
+    for _stage, c, duration in items:
+        maps["specific"].setdefault((c["kind"], c["pack"], c["subtype"]), []).append(duration)
+        maps["pack"].setdefault((c["kind"], c["pack"]), []).append(duration)
+        maps["subtype"].setdefault((c["kind"], c["subtype"]), []).append(duration)
+        maps["kind"].setdefault(c["kind"], []).append(duration)
+    return maps
+
+
+def _pick_average(maps, c):
+    candidates = (
+        (maps["specific"].get((c["kind"], c["pack"], c["subtype"])), "matrix-pack"),
+        (maps["pack"].get((c["kind"], c["pack"])), "matrix-pack"),
+        (maps["subtype"].get((c["kind"], c["subtype"])), "matrix-kind"),
+        (maps["kind"].get(c["kind"]), "matrix-kind"),
+    )
+    for values, basis in candidates:
+        if values:
+            return mean(values), len(values), basis
+    return None, 0, None
+
+
+def _completed_cells(rows):
+    done_counts: dict[tuple[str, str], int] = {}
+    completed = []
+    for stage, row in rows.items():
+        c = _cell(stage)
+        if not c or row.get("state") == "running":
+            continue
+        key = (c["kind"], c["pack"])
+        done_counts[key] = done_counts.get(key, 0) + 1
+        duration = row.get("duration")
+        if isinstance(duration, (int, float)) and duration > 0:
+            completed.append((stage, c, float(duration)))
+    return done_counts, completed
+
+
+def _future_remaining(maps, packs, done_counts, active_cell):
+    remaining = 0.0
+    known = True
+    for pack in packs:
+        for kind in ("speed", "quality"):
+            done = done_counts.get((kind, pack), 0)
+            active_here = int(bool(active_cell and active_cell["pack"] == pack and active_cell["kind"] == kind))
+            future = max(0, LIMITS[kind] - done - active_here)
+            if not future:
+                continue
+            average, _samples, _basis = _pick_average(maps, dict(kind=kind, pack=pack, subtype=""))
+            if average is None:
+                known = False
+            else:
+                remaining += future * average
+    return remaining, known
+
+
+def plan_summary(folder, rows, active=None, elapsed_s=None):
+    """Estimate remaining matrix cells from completed cells of the same kind/pack."""
+    packs = list(declared_placements(folder))
+    for stage in rows:
+        if (c := _cell(stage)) and c["pack"] not in packs:
+            packs.append(c["pack"])
+    if not packs:
+        return None
+    done_counts, completed = _completed_cells(rows)
+    done_total = sum(done_counts.values())
+    active_cell = _cell(active) if active else None
+    if not active_cell and not done_total:
+        return None
+    maps = _averages(completed)
+    current_estimate = current_basis = None
+    current_samples = 0
+    if active_cell:
+        current_estimate, current_samples, current_basis = _pick_average(maps, active_cell)
+    remaining, known = _future_remaining(maps, packs, done_counts, active_cell)
+    current_remaining = None
+    if active_cell:
+        if current_estimate is None:
+            known = False
+        else:
+            current_remaining = max(0.0, current_estimate - (elapsed_s or 0))
+            remaining += current_remaining
+    total_cells = len(packs) * (LIMITS["speed"] + LIMITS["quality"])
+    return dict(
+        current_estimate_s=round(current_estimate) if current_estimate is not None else None,
+        current_basis=current_basis,
+        current_samples=current_samples,
+        current_remaining_s=round(current_remaining) if current_remaining is not None else None,
+        remaining_s=round(remaining) if known else None,
+        cells_done=done_total,
+        cells_total=total_cells,
+        cells_percent=round(done_total * 100 / total_cells, 1) if total_cells else None,
+        active_cell=bool(active_cell),
+    )
+
+
+def dynamics(folder, rows, active=None, elapsed_s=None, limit=4):
+    """Recent cell durations vs peers, plan pace and completed-cell speed."""
+    summary = plan_summary(folder, rows, active, elapsed_s)
+    if summary is None:
+        return None
+    completed = []
+    for stage, row in rows.items():
+        c = _cell(stage)
+        if not c or row.get("state") == "running":
+            continue
+        duration = row.get("duration")
+        if isinstance(duration, (int, float)) and duration > 0:
+            completed.append((stage, c, float(duration), row))
+    completed.sort(key=lambda item: (item[3].get("end") or 0, item[3].get("start") or 0, item[0]))
+    recent = []
+    for stage, c, duration, row in completed[-limit:]:
+        peers = [(s, cc, d) for s, cc, d, _r in completed if s != stage]
+        expected, samples, basis = _pick_average(_averages(peers), c)
+        delta = round((duration / expected - 1) * 100, 1) if expected else None
+        recent.append(
+            dict(
+                name=stage,
+                pack=c["pack"],
+                kind=c["kind"],
+                state=row.get("state"),
+                duration_s=duration,
+                expected_s=round(expected) if expected else None,
+                delta_pct=delta,
+                samples=samples,
+                basis=basis,
+            )
+        )
+    recent.reverse()
+    recent_rate = None
+    if elapsed_s and summary["cells_done"]:
+        recent_rate = round(summary["cells_done"] * 3600 / elapsed_s, 1)
+    window = completed[-8:]
+    if len(window) >= 2:
+        ends = [item[3].get("end") for item in window]
+        starts = [item[3].get("start") for item in window]
+        if all(v is not None for v in ends + starts) and max(ends) > min(starts):
+            span = max(ends) - min(starts)
+            if span > 0:
+                recent_rate = round(len(window) * 3600 / span, 1)
+    return dict(
+        cells_done=summary["cells_done"],
+        cells_total=summary["cells_total"],
+        cells_percent=summary["cells_percent"],
+        cells_per_hour=recent_rate,
+        recent=recent,
+        recent_speed=recent_speed_cells(folder, 6),
+    )
+
+
+_SPEED_CACHE: dict[tuple[str, float], list[dict[str, object]]] = {}
+
+
+def _speed_row(values, index):
+    if values[index["prompt_id"]] != "aggregate":
+        return None
+    if "status" in index and values[index["status"]] != "ok":
+        return None
+    try:
+        decode = float(values[index["decode_tps"]])
+    except (ValueError, IndexError):
+        return None
+    prefill = None
+    if "prefill_tps" in index:
+        with contextlib.suppress(ValueError, IndexError):
+            prefill = float(values[index["prefill_tps"]])
+    names = [values[index[name]] if name in index else "" for name in ("prompt_set", "quant", "ple", "mode")]
+    return dict(
+        name=f"speed-{names[0]}-{names[1]}-{names[2]}-{names[3]}",
+        decode_tps=decode,
+        prefill_tps=prefill,
+    )
+
+
+def recent_speed_cells(folder, limit=6):
+    """Last aggregate speed cells from results.tsv (bounded read, mtime cached)."""
+    path = folder / FOLDER / "results.tsv"
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        return []
+    key = (str(path), mtime)
+    if key in _SPEED_CACHE:
+        return _SPEED_CACHE[key][-limit:]
+    raw, _ = read(path, 524288, tail=True)
+    lines = raw.splitlines()
+    if not lines:
+        return []
+    header = lines[0].split("\t")
+    if "decode_tps" not in header or "prompt_id" not in header:
+        return []
+    index = {name: i for i, name in enumerate(header)}
+    cells = []
+    for line in lines[1:]:
+        values = line.split("\t")
+        if len(values) == len(header) and (cell := _speed_row(values, index)):
+            cells.append(cell)
+    _SPEED_CACHE.clear()
+    _SPEED_CACHE[key] = cells
+    return cells[-limit:]
+
+
+def cell_label(stage):
+    """Short cell label for the dynamics block."""
+    if m := SPEED.fullmatch(stage or ""):
+        panel, pack, ple, mode = m.groups()
+        return f"{'c' if panel == 'control' else 'p'} {pack} {ple} {'ns' if mode == 'nospec' else 'df2'}"
+    if m := QUALITY.fullmatch(stage or ""):
+        suite, pack, ple = m.groups()
+        return f"{'gsm' if suite == 'gsm8k' else 'he'} {pack} {ple}"
+    return stage or "-"
 
 
 def load_phase(raw):

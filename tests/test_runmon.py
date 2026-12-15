@@ -16,6 +16,7 @@ from infertop import runtime
 from infertop.config import Settings
 from infertop.parsers import runparse
 from infertop.profiles import q4sm as q4sm_profile
+from infertop.profiles import q4sm_matrix
 from infertop.render import display
 from infertop.services import history
 from infertop.services.monitor import Monitor, legacy_step, scan_live_lines, step_estimate, time_percent
@@ -1041,6 +1042,45 @@ class Tests(unittest.TestCase):
         help_frame, _ = display.frame(s, [], 0, 0, 18, 60, help_open=True)
         self.assertIn("INFERTOP   HELP", "".join(t for row in help_frame for _, t, _ in row))
 
+    def test_matrix_eta_uses_completed_cells_same_kind_pack(self):
+        output, _checkpoint = self.matrix_fixture()
+        rows = {
+            "speed-control-ud_iq2xs-bf16-nospec": dict(state="ok", duration=100),
+            "speed-control-ud_iq2xs-bf16-dflash2": dict(state="ok", duration=60),
+            "gateB-gsm8k-ud_iq2xs-bf16": dict(state="ok", duration=500),
+        }
+        summary = q4sm_matrix.plan_summary(
+            self.run, rows, active="speed-panel-ud_iq2xs-f16-nospec", elapsed_s=30
+        )
+        self.assertEqual(summary["current_estimate_s"], 80)
+        self.assertEqual(summary["current_basis"], "matrix-pack")
+        self.assertEqual(summary["current_samples"], 2)
+        self.assertEqual(summary["current_remaining_s"], 50)
+        self.assertEqual((summary["cells_done"], summary["cells_total"]), (3, 144))
+        self.assertIsNotNone(summary["remaining_s"])
+        self.assertGreater(summary["remaining_s"], summary["current_remaining_s"])
+        quality = q4sm_matrix.plan_summary(
+            self.run, rows, active="gateB-gsm8k-base-q6-bf16", elapsed_s=40
+        )
+        self.assertEqual(quality["current_estimate_s"], 500)
+        self.assertEqual(quality["current_basis"], "matrix-kind")
+        self.assertEqual(quality["current_samples"], 1)
+
+    def test_header_unknown_finish_uses_fixed_time_placeholder(self):
+        s = self.snap()
+        s["state"] = "running"
+        s["planned_s"] = None
+        s["eta_s"] = None
+        s["percent"] = None
+        unknown = display.header(s, 200)[0][0]
+        self.assertIn("finish ~--:--:--", unknown)
+        s["eta_s"] = 3600
+        known = display.header(s, 200)[0][0]
+        self.assertNotIn("--:--", known)
+        self.assertEqual(unknown.index("finish ~") + len("finish ~"), known.index("finish ~") + len("finish ~"))
+        self.assertEqual(len(unknown[unknown.index("finish ~") : unknown.index("finish ~") + 24]), 24)
+        self.assertEqual(len(known[known.index("finish ~") : known.index("finish ~") + 24]), 24)
+
     def test_progress_overrun_full_bar(self):
         item = dict(percent=None, eta_s=None, elapsed_s=160, estimate_s=100)
         rows = display.progress("STAGE", "12/16", "gateA-s4tree-iq4", item, 120, display.GOOD)
@@ -1114,7 +1154,10 @@ class Tests(unittest.TestCase):
         plain = display.plain(s, [], 200)
         self.assertIn("FINISHED  4 stages + 26/96 cells", plain)
         self.assertIn("speed 16 = control+panel × 4 PLE × 2 modes", plain)
-        self.assertIn("no estimate", plain)
+        self.assertEqual(s["stage"]["basis"], "matrix-pack")
+        self.assertIsNotNone(s["stage"]["percent"])
+        self.assertIsNotNone(s["stage"]["eta_s"])
+        self.assertIsNotNone(s["substep"]["percent"])
         self.assertIn("cyber-q4km  prefill 1080.2  decode 90.5", plain)
         for missing in (
             "31/?",
@@ -1131,7 +1174,7 @@ class Tests(unittest.TestCase):
         rows, _ = display.frame(s, s["raw_tail"], 0, 0, 55, 200)
         wide = render_frame(rows, 200)
         self.assertIn("FINISHED  4 stages + 26/96 cells", wide)
-        self.assertIn("no estimate", wide)
+        self.assertIn("matrix pack", wide)
         self.assertIn("RAW LOG", wide)
         self.assertIn("checkpoint", wide)
         for channel in ("heartbeat", "stdout", "events"):

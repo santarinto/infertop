@@ -524,12 +524,23 @@ def header(s, width):
     a, b = s["stage"], s["substep"]
     moment = datetime.fromisoformat(s["observed_at"]).timestamp()
     plan = s.get("planned_s") if s["state"] == "running" else None
-    seconds = plan - s["elapsed_s"] if plan else s["eta_s"]
-    finish = time.strftime("%H:%M:%S", time.localtime(moment + seconds)) if seconds is not None else tr(NO_ESTIMATE)
+    planned = False
+    if s.get("eta_s") is not None:
+        seconds = s["eta_s"]
+    elif plan:
+        seconds = plan - s["elapsed_s"]
+        planned = seconds < 0
+    else:
+        seconds = None
+    finish = (
+        time.strftime("%H:%M:%S", time.localtime(moment + seconds))
+        if seconds is not None
+        else clock(None)
+    )
     label = " " + run_banner(s)
     result = wrapped(label, width, BAND)
     now_text = time.strftime("%H:%M:%S %Z", time.localtime(moment))
-    right = f"{'planned ' if plan and seconds < 0 else ''}finish ~{finish}    {now_text} "
+    right = f"{'planned ' if planned else ''}finish ~{finish}    {now_text} "
     if len(label) + len(right) < width:
         result = [(label + right.rjust(width - len(label)), BAND)]
     elif seconds is not None:
@@ -547,6 +558,12 @@ def header(s, width):
             return "memcheck budget"
         if basis == "gate-b-variants":
             return "gate-b variants"
+        if basis == "matrix-pack":
+            return f"matrix pack n={samples}" if samples is not None else "matrix pack"
+        if basis == "matrix-kind":
+            return f"matrix kind n={samples}" if samples is not None else "matrix kind"
+        if basis == "matrix-all":
+            return f"matrix n={samples}" if samples is not None else "matrix"
         if basis.startswith("analog-"):
             return f"analog {basis.removeprefix('analog-')}"
         return basis
@@ -611,11 +628,18 @@ def header(s, width):
         step_part = f"step = {basis_text(b['basis'], b.get('samples'))}"
     age_s = s["liveness"]["activity_age_s"]
     last_part = f"last output {ago(age_s)} ago" if age_s is not None else "last output -"
-    run_part = (
-        f"run = {s.get('eta_source') or 'plan'} {clock(plan)} − elapsed"
-        if plan
-        else f"run = Σ remaining stages = {clock(s['eta_s']) if s['eta_s'] is not None else tr(NO_ESTIMATE)}"
-    )
+    matrix_est = (s.get("matrix") or {}).get("estimate") or {}
+    if s.get("eta_source") == "matrix" and matrix_est:
+        done = matrix_est.get("cells_done")
+        total = matrix_est.get("cells_total")
+        remaining_text = clock(s["eta_s"]) if s["eta_s"] is not None else "overrun"
+        run_part = f"run = matrix {val(done)}/{val(total)} cells remaining {remaining_text}"
+    elif plan:
+        run_part = f"run = {s.get('eta_source') or 'plan'} {clock(plan)} − elapsed"
+    else:
+        run_part = (
+            f"run = Σ remaining stages = {clock(s['eta_s']) if s['eta_s'] is not None else tr(NO_ESTIMATE)}"
+        )
     eta_line = f"ETA based on: {run_part} | {stage_part} | {step_part} | {last_part}"
     if len(eta_line) > width:
         eta_line = eta_line[: max(0, width - 1)] + "…"

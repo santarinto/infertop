@@ -475,6 +475,55 @@ class Monitor:
         )
         return done, future, errors
 
+    def _matrix_plan(self, tl, rows, active, stage_elapsed):
+        return matrix.plan_summary(self.path, rows, active, stage_elapsed) if tl["matrix"] else None
+
+    def _current_estimate(self, active, matrix_plan, rows):
+        if matrix_plan and matrix_plan.get("current_estimate_s") is not None:
+            return (
+                matrix_plan["current_estimate_s"],
+                matrix_plan["current_basis"],
+                matrix_plan["current_samples"],
+            )
+        return events.estimate(active, self.history, rows) if active else (None, None, 0)
+
+    def _matrix_result(
+        self,
+        meta,
+        live,
+        tl,
+        plan,
+        active,
+        preflight,
+        elapsed,
+        matrix_plan,
+        matrix_remaining,
+        base,
+    ):
+        eta = matrix_remaining if live and not preflight else None
+        known = tl["source"] != "checkpoints" or not live
+        total = len(plan) if known and plan else None
+        stage_i = list(plan).index(active) + 1 if active else None
+        planned_s, planned_source = declared_duration(self.path, tl)
+        progress = None
+        if eta is not None:
+            progress = time_percent(elapsed, eta)
+            if meta["status"] == "done":
+                progress = 100
+        elif meta["status"] == "done" or matrix_plan.get("cells_done") == matrix_plan.get("cells_total"):
+            progress = 100
+        return dict(
+            **base,
+            eta=eta,
+            total=total,
+            stage_i=stage_i,
+            progress=progress,
+            planned_s=planned_s,
+            planned_source=planned_source,
+            eta_source="matrix" if eta is not None else None,
+            matrix_plan=matrix_plan,
+        )
+
     def _estimate_state(
         self,
         meta,
@@ -496,7 +545,8 @@ class Monitor:
     ):
         sub_i = 1 if single_step else steps.index(sub) + 1 if sub in steps else None
         sub_pct = percent(counts["done"], counts.get("total")) if "done" in counts else None
-        expected, basis, n = events.estimate(active, self.history, rows) if active else (None, None, 0)
+        matrix_plan = self._matrix_plan(tl, rows, active, stage_elapsed)
+        expected, basis, n = self._current_estimate(active, matrix_plan, rows)
         variant_budget = None
         if active in gate_b_stages() and sub_i:
             durations = rows[active].get("durations", {})
@@ -521,6 +571,31 @@ class Monitor:
         sub_eta = sub_expected - sub_time if sub_expected and sub_expected > sub_time else None
         if single_step or (sub_pct is None and not counts.get("total") and sub_basis in ("history", "gate-b-variants")):
             sub_pct = time_percent(sub_time, sub_eta)
+        matrix_remaining = matrix_plan.get("remaining_s") if matrix_plan else None
+        if matrix_remaining is not None:
+            return self._matrix_result(
+                meta,
+                live,
+                tl,
+                plan,
+                active,
+                preflight,
+                elapsed,
+                matrix_plan,
+                matrix_remaining,
+                dict(
+                    sub_i=sub_i,
+                    sub_pct=sub_pct,
+                    expected=expected,
+                    basis=basis,
+                    samples=n,
+                    stage_pct=stage_pct,
+                    remaining=remaining,
+                    sub_expected=sub_expected,
+                    sub_basis=sub_basis,
+                    sub_eta=sub_eta,
+                ),
+            )
         eta = remaining if active else 0
         if preflight or eta is None or any(f["estimate_s"] is None for f in future) or not live or not plan:
             eta = None
@@ -556,6 +631,7 @@ class Monitor:
             planned_s=planned_s,
             planned_source=planned_source,
             eta_source=eta_source,
+            matrix_plan=matrix_plan,
         )
 
     def _stage_steps(self, rows, active, steps, sub_i, sub_time):
@@ -650,6 +726,8 @@ class Monitor:
                 description=matrix.cell_description(
                     self.path, active, stage_counts if log != "run.log" else {}, raw=raw if log != "run.log" else ""
                 ),
+                estimate=est.get("matrix_plan"),
+                dynamics=matrix.dynamics(self.path, rows, active, elapsed),
             )
         return dict(
             schema_version=1,

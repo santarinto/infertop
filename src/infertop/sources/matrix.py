@@ -41,6 +41,22 @@ class _NoMatrix:
     def cell_description(folder, stage, counts, raw=""):
         return None
 
+    @staticmethod
+    def plan_summary(folder, rows, active=None, elapsed_s=None):
+        return None
+
+    @staticmethod
+    def dynamics(folder, rows, active=None, elapsed_s=None, limit=4):
+        return None
+
+    @staticmethod
+    def recent_speed_cells(folder, limit=6):
+        return []
+
+    @staticmethod
+    def cell_label(stage):
+        return stage or "-"
+
 
 _NO_MATRIX = _NoMatrix()
 
@@ -76,3 +92,19 @@ def pack_progress(folder, rows, active_stage):
 
 def cell_description(folder, stage, counts, raw=""):
     return active().cell_description(folder, stage, counts, raw=raw)
+
+
+def plan_summary(folder, rows, active_stage=None, elapsed_s=None):
+    return active().plan_summary(folder, rows, active_stage, elapsed_s)
+
+
+def dynamics(folder, rows, active_stage=None, elapsed_s=None, limit=4):
+    return active().dynamics(folder, rows, active_stage, elapsed_s, limit)
+
+
+def recent_speed_cells(folder, limit=6):
+    return active().recent_speed_cells(folder, limit)
+
+
+def cell_label(stage):
+    return active().cell_label(stage)

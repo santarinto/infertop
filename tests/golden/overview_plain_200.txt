@@ -1,9 +1,9 @@
  INFERTOP   RUNNING   proc activity 140s ago   q4sm65-eval-matrix   checkpoints                                                                                        finish ~12:17:55    00:20:00 UTC 
 RUN    time  plan ~13:00:00             [##########...................................................................................................................]   8.0%   01:02:05   ETA 11:57:55
-STAGE    31  speed-control-cyber-q4km-f16-nospec [                                                no estimate                                                 ] no estimate   00:02:20   ETA no estimate
-STEP    1/1  speed-control-cyber-q4km-f16-nospec [                                                no estimate                                                 ] no estimate   00:02:20   ETA no estimate
+STAGE    31  speed-control-cyber-q4km-f16-nospec [########################################################################################............................]  76.1%   00:02:20   ETA 00:00:44
+STEP    1/1  speed-control-cyber-q4km-f16-nospec [########################################################################################............................]  76.1%   00:02:20   ETA 00:00:44
 Now   Speed test · pack cyber-q4km · PLE f16 · no speculation · control 2048×32 · prompt 1/1 · repeat 3/3
-ETA based on: run = manifest 13:00:00 − elapsed | stage = no estimate | step = no estimate | last output 5s ago
+ETA based on: run = manifest 13:00:00 − elapsed | stage = matrix pack n=1 00:03:04 − elapsed 00:02:20 = 00:00:44 | step = matrix pack 00:03:04 − elapsed 00:02:20 = 00:00:44 | last output 5s ago
 FINISHED  4 stages + 26/96 cells
  1 ok    gsm-convert           00:00:00
  2 ok    freeze-datasets       00:00:00

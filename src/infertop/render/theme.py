@@ -40,6 +40,8 @@ NORMAL, TITLE, GOOD, BAD, ACCENT, DIM, BAND, WHITE, BLUE, MODIFIER, DOWN = range
     REFERENCE,
 ) = range(25, 34)
 STYLE_COUNT = 34
+REFERENCE_BG = STYLE_COUNT
+STYLE_TOTAL = STYLE_COUNT * 2
 NO_ESTIMATE = "no estimate"
 
 # Human-readable semantic roles. The legacy style names above remain exported
@@ -73,6 +75,7 @@ ROLE_STYLES = {
     "branch": BRANCH,
     "key": KEY,
     "reference": REFERENCE,
+    "reference_bg": REFERENCE_BG,
 }
 
 # Catppuccin Mocha, mapped to the closest xterm-256 indices.
@@ -225,6 +228,12 @@ PALETTES = {
     "catppuccin-mocha": {256: _CATPPUCCIN_MOCHA_256, 16: _SIXTEEN, 8: _EIGHT},
     "tokyo-night": {256: _TOKYO_NIGHT_256, 16: _SIXTEEN, 8: _EIGHT},
 }
+# Soft row background for the reference row: surface0 in 256-color themes;
+# 16/8-color terminals fall back to bold instead of a background color.
+REFERENCE_BG_COLORS = {
+    "catppuccin-mocha": {256: 236, 16: None, 8: None},
+    "tokyo-night": {256: 235, 16: None, 8: None},
+}
 THEME_NAMES = tuple(PALETTES)
 DEFAULT_THEME = "catppuccin-mocha"
 _active_theme = DEFAULT_THEME
@@ -243,6 +252,20 @@ def configure_theme(name: str | None) -> str:
 
 def current_theme() -> str:
     return _active_theme
+
+
+def reference_bg_style(style: int) -> int:
+    """Foreground role index combined with the soft reference-row background."""
+    return style if style >= STYLE_COUNT else STYLE_COUNT + style
+
+
+def reference_bg_color(colors_available: int, theme_name: str | None = None) -> int | None:
+    palette = REFERENCE_BG_COLORS[normalize_theme(theme_name or _active_theme)]
+    if colors_available >= 256:
+        return palette[256]
+    if colors_available >= 16:
+        return palette[16]
+    return palette[8]
 
 
 def style_fg_colors(colors_available: int, theme_name: str | None = None) -> dict[int, int]:

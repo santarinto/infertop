@@ -87,7 +87,7 @@ Or put the same values in `~/.config/infertop/config.toml` (see [Configuration](
 | `infertop ingest --gate-b RUN_ID` | Import accuracy JSON artifacts from a run as an `eval` record. |
 | `infertop ingest --manual JSON` | Record documented measurements without a raw run directory. |
 
-The history screen uses one header line (`infertop · History · Summary` plus labelled state such as `PLE: IQ4_NL · Filter: all quants`), a quant tree (`├─`/`└─`, ASCII `|-`/`` `- `` fallback) with the quant name only on the first bucket row, and an inverted status bar with highlighted keys (`? Help`, `v View`, `e PLE`, ...). The reference row (the profile reference quant on `1gpu`, `PANEL`, current PLE) is marked `★` (ASCII `*`), and other quant rows show dim relative percentages (e.g. `+5%`/`−12%`) against the reference for the same bucket and mode; percentages are hidden first on narrow windows. On narrow windows status-bar hints truncate from the tail while `? Help` stays visible; the full quant notation, column legend and symbols live in the help overlay.
+The history screen uses one header line (`infertop · History · Summary` plus labelled state such as `PLE: IQ4_NL · Filter: all quants`), a quant tree (`├─`/`└─`, ASCII `|-`/`` `- `` fallback) with the quant name only on the first bucket row, and an inverted status bar with highlighted keys (`? Help`, `v View`, `e PLE`, ...). The reference row (the profile reference quant on `1gpu`, `PANEL`, current PLE) is marked `★` (ASCII `*`) and highlighted across the full table width with the soft `reference_bg` surface plus accent name; other quant rows show dim relative percentages (e.g. `+5%`/`−12%`) against the reference for the same bucket and mode in a fixed-width subfield right of the right-aligned number. Percentages are hidden first on narrow windows; 16-color terminals use bold and `NO_COLOR` keeps bold + `★`. On narrow windows status-bar hints truncate from the tail while `? Help` stays visible; the full quant notation, column legend and symbols live in the help overlay.
 
 Useful history flags: `--summary-ple iq4_nl\|bf16\|q8_0\|f16\|all`, `--details`, `--base-only`, `--hide-synthetic`, `--protocol-series`, `--compare RUN_ID`, `--model`, `--quant`, `--ple`, `--mode`, `--kind`, `--source`, `--prompt-len`, `--prompt-min`, `--changed-only`, `--show-legacy`, `--help-legend`.
 
@@ -181,7 +181,7 @@ English is the source language and the default. Pass `--lang ru` or set `lang = 
 
 ## Color theme
 
-All TUI colors come from semantic roles in `src/infertop/render/theme.py` (title, header, status bar, dim, accent, good/bad/warn, model, quant family Q/IQ, bit scale 2..8 cold-to-warm, modifiers, bucket digits/K, branch). The default palette is Catppuccin Mocha; `--theme tokyo-night` or `theme = "tokyo-night"` selects Tokyo Night. Each palette has 256-color and 16/8-color fallbacks, and `NO_COLOR` disables color pairs while keeping reverse/dim/bold attributes.
+All TUI colors come from semantic roles in `src/infertop/render/theme.py` (title, header, status bar, dim, accent, good/bad/warn, model, reference/reference_bg, quant family Q/IQ, bit scale 2..8 cold-to-warm, modifiers, bucket digits/K, branch). The default palette is Catppuccin Mocha; `--theme tokyo-night` or `theme = "tokyo-night"` selects Tokyo Night. Each palette has 256-color and 16/8-color fallbacks, and `NO_COLOR` disables color pairs while keeping reverse/dim/bold attributes.
 
 ## SQLite schema
 

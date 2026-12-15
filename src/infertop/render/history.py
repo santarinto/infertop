@@ -45,6 +45,7 @@ from infertop.render.common import (
     branch_text,
     ellipsize,
     item_text,
+    reference_bg_style,
     reference_mark,
     segment_width,
     unicode_terminal,
@@ -904,6 +905,31 @@ def _with_relative(cell, diff, show_diffs):
     return [*cell, (f" {diff}", DIM)]
 
 
+SPLIT_COLUMNS = (
+    (("decode", "nospec"), 1),
+    (("decode", "dflash2"), 4),
+    (("prefill", "nospec"), 6),
+    (("prefill", "dflash2"), 7),
+)
+
+
+def _split_cell(cell, diff, show_diffs, value_width, pct_width):
+    """Right-align a value and reserve a fixed-width percentage subfield."""
+    if not show_diffs or pct_width <= 0:
+        return cell
+    width = segment_width(cell)
+    pad = max(0, value_width - width)
+    segments = []
+    if pad:
+        color = cell[0][1] if cell else WHITE
+        segments.append((" " * pad, color))
+    segments.extend(cell)
+    text = diff or ""
+    pct = " " * max(0, pct_width - len(text)) + text
+    segments.append((" " + pct, DIM))
+    return segments
+
+
 def _bucket_cell(bucket, reference=False):
     segments = bucket_segments(bucket)
     if reference:
@@ -1185,6 +1211,8 @@ def _summary_vertical_items(
     entity, show_ple, engine_index, *, show_diffs=False, diffs_by_bucket=None, reference=False
 ):
     quant = quant_segments(entity.get("quant"))
+    if reference:
+        quant = [(text, REFERENCE) for text, _ in quant]
     running = any(
         row is not None and row.get("running") for row in entity["buckets"].values()
     )
@@ -1306,6 +1334,8 @@ def _summary_grid_row(
     show_diffs=False,
     diffs=None,
     reference=False,
+    value_widths=None,
+    pct_widths=None,
 ):
     cells = [quant_cell if quant_cell is not None else quant_segments(entity.get("quant"))]
     if show_ple:
@@ -1322,23 +1352,43 @@ def _summary_grid_row(
         cells.append(_summary_placement_cell(placement))
         cells.append(_bucket_cell(bucket, reference=reference))
     diffs = diffs or {}
+    value_widths = value_widths or {}
+    pct_widths = pct_widths or {}
     ns_start, ns_now, ns_delta = _summary_decode_cells((row or {}).get("nospec"))
     df_start, df_now, df_delta = _summary_decode_cells((row or {}).get("dflash2"))
-    ns_now = _with_relative(ns_now, diffs.get(("decode", "nospec")), show_diffs)
-    df_now = _with_relative(df_now, diffs.get(("decode", "dflash2")), show_diffs)
+    ns_now = _split_cell(
+        ns_now,
+        diffs.get(("decode", "nospec")),
+        show_diffs,
+        value_widths.get(("decode", "nospec"), 0),
+        pct_widths.get(("decode", "nospec"), 0),
+    )
+    df_now = _split_cell(
+        df_now,
+        diffs.get(("decode", "dflash2")),
+        show_diffs,
+        value_widths.get(("decode", "dflash2"), 0),
+        pct_widths.get(("decode", "dflash2"), 0),
+    )
     cells.extend([ns_start, ns_now, ns_delta, df_start, df_now, df_delta])
+    prefill_ns = _summary_metric_cell(row, "prefill", "{:.1f}", "nospec")
     cells.append(
-        _with_relative(
-            _summary_metric_cell(row, "prefill", "{:.1f}", "nospec"),
+        _split_cell(
+            prefill_ns,
             diffs.get(("prefill", "nospec")),
             show_diffs,
+            value_widths.get(("prefill", "nospec"), 0),
+            pct_widths.get(("prefill", "nospec"), 0),
         )
     )
+    prefill_df2 = _summary_metric_cell(row, "prefill", "{:.1f}", "dflash2")
     cells.append(
-        _with_relative(
-            _summary_metric_cell(row, "prefill", "{:.1f}", "dflash2"),
+        _split_cell(
+            prefill_df2,
             diffs.get(("prefill", "dflash2")),
             show_diffs,
+            value_widths.get(("prefill", "dflash2"), 0),
+            pct_widths.get(("prefill", "dflash2"), 0),
         )
     )
     cells.append(_summary_metric_cell(row, "accept", "{:.3f}", "dflash2"))
@@ -1391,7 +1441,7 @@ def summary_lines(history, width, *, sort="decode", base_only=False, summary_ple
             (reference.get("buckets") or {}).get(bucket),
         )
 
-    def build_horizontal(show_diffs):
+    def build_horizontal(show_diffs, value_widths=None, pct_widths=None):
         entity_groups = []
         table_rows = []
         for entity in entities:
@@ -1399,12 +1449,15 @@ def summary_lines(history, width, *, sort="decode", base_only=False, summary_ple
             entity_rows = []
             if entity.get("has_data"):
                 for bucket_index, bucket in enumerate(SUMMARY_FIXED_BUCKETS):
+                    row = entity["buckets"][bucket]
+                    reference_row = is_reference(entity) and bucket == "PANEL" and row is not None
                     if bucket_index == 0:
                         quant_cell = quant_segments(entity.get("quant"))
+                        if reference_row:
+                            quant_cell = [(text, REFERENCE) for text, _ in quant_cell]
                     else:
                         branch = branch_text(last=bucket_index == len(SUMMARY_FIXED_BUCKETS) - 1)
                         quant_cell = [(branch, BRANCH)]
-                    row = entity["buckets"][bucket]
                     cells = _summary_grid_row(
                         entity,
                         bucket,
@@ -1415,7 +1468,9 @@ def summary_lines(history, width, *, sort="decode", base_only=False, summary_ple
                         quant_cell=quant_cell,
                         show_diffs=show_diffs,
                         diffs=entity_diffs(entity, bucket),
-                        reference=is_reference(entity) and bucket == "PANEL" and row is not None,
+                        reference=reference_row,
+                        value_widths=value_widths,
+                        pct_widths=pct_widths,
                     )
                     entity_rows.append(cells)
                     table_rows.append(cells)
@@ -1459,10 +1514,26 @@ def summary_lines(history, width, *, sort="decode", base_only=False, summary_ple
         need = sum(widths) + 2 * (len(widths) - 1) + len(boundaries)
         return dict(widths=widths, first_numeric=first_numeric, starts=starts, boundaries=boundaries, need=need)
 
-    entity_groups, table_rows = build_horizontal(True)
+    first_numeric = len(header) - (9 + len(SUMMARY_ENGINES))
+    base_groups, base_rows = build_horizontal(False)
+    value_widths = {
+        key: max((segment_width(row[first_numeric + offset]) for row in base_rows), default=0)
+        for key, offset in SPLIT_COLUMNS
+    }
+    pct_widths: dict[Any, int] = {}
+    for entity in entities:
+        if not entity.get("has_data"):
+            continue
+        for bucket in SUMMARY_FIXED_BUCKETS:
+            diffs = entity_diffs(entity, bucket)
+            for key, _offset in SPLIT_COLUMNS:
+                diff = diffs.get(key)
+                if diff:
+                    pct_widths[key] = max(pct_widths.get(key, 0), len(diff))
+    entity_groups, table_rows = build_horizontal(True, value_widths, pct_widths)
     layout = table_layout(table_rows)
     if width < layout["need"]:
-        entity_groups, table_rows = build_horizontal(False)
+        entity_groups, table_rows = base_groups, base_rows
         layout = table_layout(table_rows)
     if width >= layout["need"]:
         widths = layout["widths"]
@@ -1494,8 +1565,16 @@ def summary_lines(history, width, *, sort="decode", base_only=False, summary_ple
                 heading = quantmeta.recipe_heading(recipe_key, entity.get("author"))
                 out += _wrapped_rows(f"  {heading}", width, MODIFIER)
                 previous_recipe = recipe_key
-            for cells in entity_rows:
-                out.append(layout_line(cells, widths, first_numeric, boundaries))
+            reference_entity = is_reference(entity)
+            has_panel_row = entity.get("has_data") and entity["buckets"].get("PANEL") is not None
+            for row_index, cells in enumerate(entity_rows):
+                line = layout_line(cells, widths, first_numeric, boundaries)
+                if reference_entity and has_panel_row and row_index == 0:
+                    line = [(text, reference_bg_style(style)) for text, style in line]
+                    missing = width - segment_width(line)
+                    if missing > 0:
+                        line.append((" " * missing, reference_bg_style(WHITE)))
+                out.append(line)
     else:
         def vertical_prepare(show_diffs):
             prepared = []
@@ -1529,8 +1608,22 @@ def summary_lines(history, width, *, sort="decode", base_only=False, summary_ple
                 heading = quantmeta.recipe_heading(recipe_key, entity.get("author"))
                 out += _wrapped_rows(f"  {heading}", width, MODIFIER)
                 previous_recipe = recipe_key
-            for item in items:
-                out.extend(wrap_item(item, width))
+            reference_entity = is_reference(entity)
+            has_data = entity.get("has_data")
+            for item_index, item in enumerate(items):
+                wrapped_rows = wrap_item(item, width)
+                is_reference_line = reference_entity and (
+                    item_index == 0 or (item_index == 1 and has_data)
+                )
+                if is_reference_line:
+                    for row in wrapped_rows:
+                        styled = [(text, reference_bg_style(style)) for text, style in row]
+                        missing = width - segment_width(styled)
+                        if missing > 0:
+                            styled.append((" " * missing, reference_bg_style(WHITE)))
+                        out.append(styled)
+                else:
+                    out.extend(wrapped_rows)
     return out
 
 def history_lines(

@@ -2025,7 +2025,7 @@ Ready! max_seq=8192 (BF16 KV)
         self.assertEqual(recorded[display.QUANT_BIT_2], 111)
         self.assertEqual(recorded[display.QUANT_BIT_8], 216)
         self.assertEqual(recorded[display.QUANT_UNDERSCORE], 240)
-        self.assertEqual(len(palette), display.STYLE_COUNT)
+        self.assertEqual(len(palette), display.STYLE_TOTAL)
 
         self.assertEqual(
             display.quant_segments("Q4_K_M"),
@@ -3266,6 +3266,11 @@ class HistoryPolishTests(unittest.TestCase):
         tokyo = theme.style_fg_colors(256, "tokyo-night")
         self.assertNotEqual(mocha[display.ACCENT], tokyo[display.ACCENT])
         self.assertEqual(theme.ROLE_STYLES["reference"], display.REFERENCE)
+        self.assertEqual(theme.ROLE_STYLES["reference_bg"], theme.REFERENCE_BG)
+        self.assertEqual(theme.reference_bg_color(256, "catppuccin-mocha"), 236)
+        self.assertEqual(theme.reference_bg_color(256, "tokyo-night"), 235)
+        self.assertIsNone(theme.reference_bg_color(16, "catppuccin-mocha"))
+        self.assertEqual(theme.reference_bg_style(display.REFERENCE), theme.REFERENCE_BG + display.REFERENCE)
         for colors in (theme.style_fg_colors(256), theme.style_fg_colors(16), theme.style_fg_colors(8)):
             self.assertEqual(set(colors), set(range(1, display.STYLE_COUNT)))
         self.assertTrue(all(0 <= value < 16 for value in theme.style_fg_colors(16).values()))
@@ -3277,8 +3282,9 @@ class HistoryPolishTests(unittest.TestCase):
         ):
             palette = display.palette()
         init_pair.assert_not_called()
-        self.assertEqual(len(palette), display.STYLE_COUNT)
+        self.assertEqual(len(palette), display.STYLE_TOTAL)
         self.assertNotEqual(palette[display.BRANCH], 0)
+        self.assertTrue(palette[theme.reference_bg_style(display.REFERENCE)] & display.curses.A_BOLD)
         with (
             patch.object(display.curses, "has_colors", return_value=True) as has_colors,
             patch.dict(os.environ, {"NO_COLOR": "1"}),
@@ -3393,12 +3399,20 @@ class HistoryPolishTests(unittest.TestCase):
         ref_line = summary_line(lines, "UD-IQ4_XS", "PANEL")
         self.assertIn("PANEL ★", ref_line)
         ref_row = next(row for row in rows if "".join(text for text, _ in row) == ref_line)
-        self.assertIn((" ★", display.REFERENCE), ref_row)
+        self.assertIn((" ★", theme.reference_bg_style(display.REFERENCE)), ref_row)
         self.assertNotIn("%", ref_line)
+        self.assertEqual(display.segment_width(ref_row), 223)
+        self.assertTrue(all(color >= display.STYLE_COUNT for _, color in ref_row))
+        for token in ("UD-", "IQ", "4", "_", "XS"):
+            self.assertIn((token, theme.reference_bg_style(display.REFERENCE)), ref_row)
 
         other_panel = summary_line(lines, "UD-IQ2_XS", "PANEL")
         self.assertGreaterEqual(other_panel.count("+10%"), 2)
         self.assertGreaterEqual(other_panel.count("−10%"), 2)
+        for left, right in (("100.0", "110.0"), ("200.0", "180.0"), ("1000.0", "900.0"), ("2000.0", "2200.0")):
+            self.assertEqual(
+                ref_line.index(left) + len(left), other_panel.index(right) + len(right)
+            )
         other_row = next(row for row in rows if "".join(text for text, _ in row) == other_panel)
         relative_segments = [
             segment for segment in other_row if segment[0].strip() in ("+10%", "−10%")
@@ -3435,6 +3449,45 @@ class HistoryPolishTests(unittest.TestCase):
         help_text = "\n".join("".join(text for text, _ in row) for row in display.help_lines(223))
         self.assertIn("★ (ASCII *) = reference row", help_text)
         self.assertIn("+5%/−12% = relative to that reference", help_text)
+
+    def test_reference_palette_background_pairs_and_fallbacks(self):
+        calls = {}
+        with (
+            patch.object(display.curses, "has_colors", return_value=True),
+            patch.object(display.curses, "COLORS", 256, create=True),
+            patch.object(display.curses, "use_default_colors"),
+            patch.object(
+                display.curses,
+                "init_pair",
+                side_effect=lambda pair, fg, bg: calls.__setitem__(pair, (fg, bg)),
+            ),
+            patch.object(display.curses, "color_pair", side_effect=lambda pair: 1 << 20),
+            patch.dict(os.environ, {}, clear=False),
+        ):
+            os.environ.pop("NO_COLOR", None)
+            colors = display.palette()
+        variant = theme.reference_bg_style(display.REFERENCE)
+        self.assertEqual(calls[variant][1], 236)
+        self.assertEqual(calls[variant][0], theme.style_fg_colors(256)[display.REFERENCE])
+        self.assertTrue(colors[variant] & (1 << 20))
+        with (
+            patch.object(display.curses, "has_colors", return_value=True),
+            patch.object(display.curses, "COLORS", 16, create=True),
+            patch.object(display.curses, "use_default_colors"),
+            patch.object(
+                display.curses,
+                "init_pair",
+                side_effect=lambda pair, fg, bg: calls.__setitem__(pair, (fg, bg)),
+            ),
+            patch.object(display.curses, "color_pair", side_effect=lambda pair: 1 << 20),
+            patch.dict(os.environ, {}, clear=False),
+        ):
+            os.environ.pop("NO_COLOR", None)
+            calls.clear()
+            colors16 = display.palette()
+        self.assertNotIn(variant, calls)
+        self.assertTrue(colors16[variant] & display.curses.A_BOLD)
+        self.assertFalse(colors16[variant] & (1 << 20))
 
 
 if __name__ == "__main__":

@@ -36,11 +36,14 @@ from infertop.render.theme import (
     QUANT_NEUTRAL,
     QUANT_UNDERSCORE,
     REFERENCE,
+    REFERENCE_BG,
     STATUS_BAR,
     STYLE_COUNT,
+    STYLE_TOTAL,
     TITLE,
     WARN,
     WHITE,
+    reference_bg_style,
 )
 
 __all__ = [
@@ -75,8 +78,10 @@ __all__ = [
     "QUANT_NEUTRAL",
     "QUANT_UNDERSCORE",
     "REFERENCE",
+    "REFERENCE_BG",
     "STATUS_BAR",
     "STYLE_COUNT",
+    "STYLE_TOTAL",
     "TITLE",
     "WARN",
     "WHITE",
@@ -84,6 +89,7 @@ __all__ = [
     "branch_text",
     "ellipsize",
     "item_text",
+    "reference_bg_style",
     "reference_mark",
     "segment_width",
     "unicode_terminal",

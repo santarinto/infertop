@@ -44,6 +44,7 @@ from infertop.render.common import QUANT_UNDERSCORE as QUANT_UNDERSCORE
 from infertop.render.common import REFERENCE as REFERENCE
 from infertop.render.common import STATUS_BAR as STATUS_BAR
 from infertop.render.common import STYLE_COUNT as STYLE_COUNT
+from infertop.render.common import STYLE_TOTAL as STYLE_TOTAL
 from infertop.render.common import TITLE as TITLE
 from infertop.render.common import WARN as WARN
 from infertop.render.common import WHITE as WHITE
@@ -104,15 +105,28 @@ from infertop.render.theme import style_fg_colors as style_fg_colors
 
 def palette():
     attrs = theme.style_attrs()
-    colors = [attrs.get(style, 0) for style in range(STYLE_COUNT)]
+    colors = [0] * theme.STYLE_TOTAL
+    for style in range(theme.STYLE_COUNT):
+        colors[style] = attrs.get(style, 0)
+        variant = theme.reference_bg_style(style)
+        colors[variant] = attrs.get(style, 0) | curses.A_BOLD
     if not os.getenv("NO_COLOR") and curses.has_colors():
         try:
             curses.use_default_colors()
             available = int(getattr(curses, "COLORS", 8))
-            for style, fg in style_fg_colors(available).items():
+            fg_colors = style_fg_colors(available)
+            for style, fg in fg_colors.items():
                 if style:
                     curses.init_pair(style, fg, -1)
                     colors[style] |= curses.color_pair(style)
+            background = theme.reference_bg_color(available)
+            if background is not None:
+                default_fg = fg_colors.get(WHITE, -1)
+                for style in range(theme.STYLE_COUNT):
+                    variant = theme.reference_bg_style(style)
+                    fg = fg_colors.get(style, default_fg)
+                    curses.init_pair(variant, fg, background)
+                    colors[variant] = attrs.get(style, 0) | curses.color_pair(variant)
         except curses.error:
             pass
     return colors

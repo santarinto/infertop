@@ -714,7 +714,7 @@ class Tests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("ValueError", result.stderr)
         self.assertIn("No matching run", result.stderr)
-        log = (self.home / ".cache/infertop/error.log").read_text()
+        log = (self.home / ".local/share/infertop/logs/error.log").read_text()
         self.assertIn("Traceback", log)
         self.assertIn("ValueError", log)
 

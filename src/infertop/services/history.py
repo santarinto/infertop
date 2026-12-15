@@ -4,9 +4,8 @@ import json
 import logging
 import math
 import re
-import sqlite3
 from collections import defaultdict
-from contextlib import closing
+from pathlib import Path
 from statistics import median
 from typing import Any
 
@@ -14,22 +13,78 @@ from infertop import runtime
 from infertop.parsers import quantmeta
 from infertop.sources import history_parse
 from infertop.sources import timeline as events
-from infertop.storage import sqlite as store
+from infertop.storage import (
+    SCHEMA_VERSION,
+    SQLiteStorage,
+    Storage,
+    encoded,
+    open_storage,
+    payload_hash,
+    storage_from_spec,
+)
+from infertop.storage.sqlite import clear_db_cache
+from infertop.storage.sqlite import db_path as sqlite_db_path
 
-SCHEMA_VERSION = store.SCHEMA_VERSION
 COMPULSORY = history_parse.FIELDS[:8]
 SPEEDS = {"prefill": "prefill_tps", "decode": "decode_tps"}
 _PARSE_CACHE: dict[Any, Any] = {}
 logger = logging.getLogger(__name__)
 
-encoded = store.encoded
-read_runs = store.read_runs
-db_path = store.db_path
+
+def db_path(value=None):
+    return sqlite_db_path(value)
+
+
+def _storage_for(target) -> Storage:
+    if hasattr(target, "read_runs") and hasattr(target, "upsert_run"):
+        return target
+    return SQLiteStorage(Path(target).expanduser())
+
+
+def read_runs(db=None):
+    if db is None:
+        return open_storage(runtime.settings()).read_runs()
+    return _storage_for(db).read_runs()
 
 
 def clear_caches():
     _PARSE_CACHE.clear()
-    store.clear_db_cache()
+    clear_db_cache()
+
+
+def _label(spec):
+    text = str(spec)
+    if text.startswith("postgres"):
+        return "postgres"
+    return text
+
+
+def migrate_storage(from_spec, to_spec, settings=None):
+    """Copy raw rows between storage backends and verify count plus payload hashes."""
+    settings = settings or runtime.settings()
+    source = storage_from_spec(from_spec, settings)
+    target = storage_from_spec(to_spec, settings)
+    if isinstance(source, SQLiteStorage) and not source.path.is_file():
+        raise FileNotFoundError(f"source SQLite database not found: {source.path}")
+    source_rows = source.raw_rows()
+    migrated = target.migrate()
+    updated = target.upsert_many(source_rows)
+    target_rows = target.raw_rows()
+    source_map = {run_id: (stamp, payload_hash(payload)) for run_id, stamp, payload in source_rows}
+    target_map = {run_id: (stamp, payload_hash(payload)) for run_id, stamp, payload in target_rows}
+    if len(source_rows) != len(target_rows) or source_map != target_map:
+        raise ValueError(
+            "migration verification failed: "
+            f"source rows={len(source_rows)}, target rows={len(target_rows)}"
+        )
+    return dict(
+        source=_label(from_spec),
+        target=_label(to_spec),
+        rows=len(source_rows),
+        updated=updated,
+        migrated=migrated,
+        verified=True,
+    )
 
 
 def metadata(root):
@@ -40,55 +95,45 @@ def metadata(root):
 
 def ingest(root, db, run_id=None, force=False):
     """Refresh finished runs in one transaction. Replays overwrite one run."""
-    db.parent.mkdir(parents=True, exist_ok=True)
+    store = _storage_for(db)
+    migrated = store.migrate()
     gate_candidates = []
-    with closing(sqlite3.connect(db, timeout=15)) as conn, conn:
-        migrated = store.initialize(conn)
-        saved = dict(conn.execute("SELECT run_id, meta_mtime_ns FROM runs"))
-        found = updated = 0
-        pending = []
-        for meta in metadata(root):
-            name = meta["folder"].name
-            if run_id and name != run_id or meta["status"] == "running":
+    saved = store.stamps()
+    found = updated = 0
+    pending = []
+    for meta in metadata(root):
+        name = meta["folder"].name
+        if run_id and name != run_id or meta["status"] == "running":
+            continue
+        found += 1
+        # mtime belongs to the exact metadata file that events.read opened.
+        stamp = round(meta["updated"] * 1_000_000_000)
+        changed = force or saved.get(name) != stamp
+        if changed:
+            try:
+                record = history_parse.parse(meta)
+            except Exception as error:
+                logger.warning(
+                    "skipping ingest for run %s after parse error: %s: %s", name, type(error).__name__, error
+                )
                 continue
-            found += 1
-            # mtime belongs to the exact metadata file that events.read opened.
-            stamp = round(meta["updated"] * 1_000_000_000)
-            changed = force or saved.get(name) != stamp
-            if changed:
+            pending.append((name, stamp, encoded(record)))
+            gate_candidates.append(name)
+    imported: list[Any] = []
+    if force and not run_id:
+        try:
+            for record in runtime.profile().legacy_records(root):
                 try:
-                    record = history_parse.parse(meta)
+                    imported.append(
+                        (record["run_id"], round(record["finished_at"] * 1_000_000_000), encoded(record))
+                    )
                 except Exception as error:
                     logger.warning(
-                        "skipping ingest for run %s after parse error: %s: %s", name, type(error).__name__, error
+                        "skipping malformed legacy record: %s: %s", type(error).__name__, error
                     )
-                    continue
-                pending.append((name, stamp, encoded(record)))
-                gate_candidates.append(name)
-        imported: list[Any] = []
-        if force and not run_id:
-            try:
-                for record in runtime.profile().legacy_records(root):
-                    try:
-                        imported.append(
-                            (record["run_id"], round(record["finished_at"] * 1_000_000_000), encoded(record))
-                        )
-                    except Exception as error:
-                        logger.warning(
-                            "skipping malformed legacy record: %s: %s", type(error).__name__, error
-                        )
-            except Exception as error:
-                logger.warning("skipping legacy archive import: %s: %s", type(error).__name__, error)
-        for entry in pending + imported:
-            cursor = conn.execute(
-                """INSERT INTO runs VALUES (?, ?, ?)
-                ON CONFLICT(run_id) DO UPDATE SET
-                    meta_mtime_ns=excluded.meta_mtime_ns, payload=excluded.payload
-                WHERE excluded.meta_mtime_ns >= runs.meta_mtime_ns
-                AND runs.payload != excluded.payload""",
-                entry,
-            )
-            updated += cursor.rowcount
+        except Exception as error:
+            logger.warning("skipping legacy archive import: %s: %s", type(error).__name__, error)
+    updated = store.upsert_many(pending + imported)
     clear_caches()
     # Gate B accuracy JSONs live in a subdirectory of the finished run; keep
     # them in sync automatically once the timer archives the run.
@@ -122,20 +167,13 @@ def ingest_manual(root, db, path):
     raw_run = root / name
     if raw_run.exists() or raw_run.is_symlink():
         raise ValueError(f"{name} already belongs to a run directory")
-    db.parent.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(db, timeout=15)) as conn, conn:
-        migrated = store.initialize(conn)
-        cursor = conn.execute(
-            """INSERT INTO runs VALUES (?, -1, ?)
-            ON CONFLICT(run_id) DO UPDATE SET payload=excluded.payload
-            WHERE runs.meta_mtime_ns = -1 AND runs.payload != excluded.payload""",
-            (name, encoded(record)),
-        )
-        (stamp,) = conn.execute("SELECT meta_mtime_ns FROM runs WHERE run_id=?", (name,)).fetchone()
-        if stamp != -1:
-            raise ValueError(f"{name} already belongs to an archived run")
-        clear_caches()
-        return dict(schema_version=SCHEMA_VERSION, updated=cursor.rowcount, migrated=migrated)
+    store = _storage_for(db)
+    migrated = store.migrate()
+    updated = store.upsert_run(name, -1, encoded(record), require_stamp=-1)
+    if store.get_stamp(name) != -1:
+        raise ValueError(f"{name} already belongs to an archived run")
+    clear_caches()
+    return dict(schema_version=SCHEMA_VERSION, updated=updated, migrated=migrated)
 
 
 def run_signature(folder):
@@ -1539,16 +1577,9 @@ def ingest_gate_b(root, db, run_id):
         verifications=[],
         measurements=points,
     )
-    db.parent.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(db, timeout=15)) as conn, conn:
-        store.initialize(conn)
-        cur = conn.execute(
-            "INSERT INTO runs VALUES (?, -1, ?)"
-            " ON CONFLICT(run_id) DO UPDATE SET payload=excluded.payload"
-            " WHERE runs.meta_mtime_ns = -1 AND runs.payload != excluded.payload",
-            (record["run_id"], encoded(record)),
-        )
-        updated = cur.rowcount
+    store = _storage_for(db)
+    store.migrate()
+    updated = store.upsert_run(record["run_id"], -1, encoded(record), require_stamp=-1)
     clear_caches()
     return dict(found=len(points), updated=updated)
 

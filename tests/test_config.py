@@ -12,10 +12,17 @@ from unittest.mock import patch
 from infertop import i18n, runtime
 from infertop.config import Settings, load_settings
 from infertop.locales.ru import CATALOG
+from infertop.storage import default_sqlite_path, open_storage
 
 BASE = Path(__file__).resolve().parent
 ROOT = BASE.parent
 SRC = ROOT / "src"
+
+
+def PostgresStorageForTest(*args, **kwargs):
+    from infertop.storage import PostgresStorage
+
+    return PostgresStorage(*args, **kwargs)
 
 
 def cli_cmd(*args):
@@ -95,6 +102,88 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(q4sm.work_dir, self.home / "work")
         with self.assertRaises(ValueError):
             runtime.configure(Settings(profile="missing"))
+
+    def test_data_dir_log_dir_and_default_db(self):
+        data_dir = self.home / "data"
+        config = self.home / "data.toml"
+        config.write_text(
+            '\n'.join(
+                (
+                    'profile = "q4sm"',
+                    f'data_dir = "{data_dir}"',
+                )
+            )
+        )
+        with patch.dict(os.environ, {"HOME": str(self.home)}):
+            settings = runtime.configure(load_settings(config_file=str(config), env={"HOME": str(self.home)}))
+        self.assertEqual(settings.data_dir, data_dir)
+        self.assertEqual(settings.log_dir, data_dir / "logs")
+        self.assertTrue(settings.data_dir_explicit)
+        self.assertEqual(settings.db, data_dir / "history.db")
+        self.assertEqual(default_sqlite_path(settings), data_dir / "history.db")
+        storage = open_storage(settings)
+        self.assertEqual(storage.path, data_dir / "history.db")
+
+        xdg = self.home / "xdg"
+        settings = load_settings(env={"HOME": str(self.home), "XDG_DATA_HOME": str(xdg)})
+        self.assertEqual(settings.data_dir, xdg / "infertop")
+        self.assertEqual(settings.log_dir, xdg / "infertop" / "logs")
+
+        config_log = self.home / "log.toml"
+        config_log.write_text(f'log_dir = "{self.home / "custom-logs"}"\n')
+        settings = load_settings(config_file=str(config_log), env={"HOME": str(self.home)})
+        self.assertEqual(settings.log_dir, self.home / "custom-logs")
+
+        settings = load_settings(
+            env={"HOME": str(self.home), "INFERTOP_DATA_DIR": str(self.home / "env-data")}
+        )
+        self.assertEqual(settings.data_dir, self.home / "env-data")
+        self.assertEqual(settings.log_dir, self.home / "env-data" / "logs")
+
+    def test_storage_config_and_password_rejection(self):
+        config = self.home / "pg.toml"
+        config.write_text('storage = "postgres"\n[postgres]\nservice = "infertop"\n')
+        settings = load_settings(config_file=str(config), env={"HOME": str(self.home)})
+        self.assertEqual(settings.storage, "postgres")
+        self.assertEqual(settings.postgres_service, "infertop")
+        self.assertIsNone(settings.postgres_dsn)
+
+        config.write_text(
+            'storage = "postgres"\ndsn = "host=127.0.0.1 port=5432 dbname=infertop user=infertop"\n'
+        )
+        settings = load_settings(config_file=str(config), env={"HOME": str(self.home)})
+        self.assertEqual(settings.storage, "postgres")
+        self.assertIn("dbname=infertop", settings.postgres_dsn)
+        settings = load_settings(
+            config_file=str(config),
+            env={
+                "HOME": str(self.home),
+                "INFERTOP_STORAGE": "sqlite",
+                "INFERTOP_POSTGRES_SERVICE": "from-env",
+            },
+        )
+        self.assertEqual(settings.storage, "sqlite")
+        self.assertEqual(settings.postgres_service, "from-env")
+
+        bad_secret = "pass" + "word=not-in-config"
+        with self.assertRaises(ValueError):
+            load_settings(
+                config_file=str(config),
+                env={"HOME": str(self.home), "INFERTOP_POSTGRES_DSN": f"host=localhost {bad_secret}"},
+            )
+        with self.assertRaises(ValueError):
+            PostgresStorageForTest("postgresql://infertop:" + "secret" + "@localhost/infertop")
+        with self.assertRaises(ValueError):
+            load_settings(config_file=str(config), env={"HOME": str(self.home), "INFERTOP_STORAGE": "mysql"})
+        with self.assertRaises(ValueError):
+            load_settings(
+                config_file=str(config),
+                env={"HOME": str(self.home), "INFERTOP_POSTGRES_SERVICE": "bad service"},
+            )
+        missing = self.home / "missing.toml"
+        missing.write_text('storage = "postgres"\n')
+        with self.assertRaises(ValueError):
+            load_settings(config_file=str(missing), env={"HOME": str(self.home)})
 
     def test_version_flag(self):
         env = cli_env({"HOME": str(self.home)})

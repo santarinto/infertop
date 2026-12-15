@@ -18,7 +18,7 @@ from typing import Any
 
 sys.dont_write_bytecode = True
 from infertop import __version__, runtime  # noqa: E402
-from infertop.config import load_settings  # noqa: E402
+from infertop.config import default_data_dir, load_settings  # noqa: E402
 from infertop.render import display  # noqa: E402
 from infertop.services import history  # noqa: E402
 from infertop.services.monitor import REFRESH_SECONDS, Monitor  # noqa: E402
@@ -99,7 +99,13 @@ def _error_log_path():
     configured = os.getenv("INFERTOP_LOG")
     if configured:
         return Path(configured).expanduser()
-    return Path.home() / ".cache" / "infertop" / "error.log"
+    try:
+        log_dir = runtime.settings().log_dir
+    except Exception:
+        log_dir = None
+    if log_dir is not None:
+        return Path(log_dir) / "error.log"
+    return default_data_dir() / "logs" / "error.log"
 
 
 def _fail(error):
@@ -119,6 +125,7 @@ def main():
     parser = argparse.ArgumentParser(prog="infertop", description=__doc__)
     argv = sys.argv[1:]
     ingest = argv[:1] == ["ingest"]
+    migrate_storage = argv[:1] == ["migrate-storage"]
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("run_id", nargs="?")
     parser.add_argument("--history", action="store_true", help="inference trends and archived runs")
@@ -161,6 +168,19 @@ def main():
     parser.add_argument("--ssh-host", metavar="HOST", help="SSH host for remote runs")
     parser.add_argument("--ssh-command", metavar="CMD", help="remote infertop command")
     parser.add_argument("--work-dir", metavar="PATH", help="allowed base directory for run scripts")
+    parser.add_argument("--data-dir", metavar="PATH", help="base directory for infertop data and default history")
+    parser.add_argument("--log-dir", metavar="PATH", help="directory for infertop logs")
+    parser.add_argument("--storage", choices=("sqlite", "postgres"), help="history storage backend")
+    parser.add_argument(
+        "--postgres-dsn", metavar="DSN", help="PostgreSQL DSN without password (use ~/.pgpass/PGPASSWORD)"
+    )
+    parser.add_argument("--postgres-service", metavar="NAME", help="libpq service name from pg_service.conf")
+    parser.add_argument(
+        "--from", dest="from_spec", metavar="SPEC", help="migrate-storage source (sqlite:PATH or postgres)"
+    )
+    parser.add_argument(
+        "--to", dest="to_spec", metavar="SPEC", help="migrate-storage target (sqlite:PATH or postgres)"
+    )
     parser.add_argument("--base-only", action="store_true", help="history: show only base-model generic quants")
     parser.add_argument("--kind", choices=sorted(history.history_parse.KINDS))
     for field in ("model", "quant", "ple", "mode"):
@@ -174,16 +194,24 @@ def main():
     parser.add_argument("--no-gpu", action="store_true", help="disable nvidia-smi")
     parser.add_argument("--local", action="store_true", help="never forward via SSH")
     parser.add_argument("--feed", action="store_true", help=argparse.SUPPRESS)
-    parser.epilog = "infertop ingest [RUN_ID] [--backfill] stores completed runs"
-    args = parser.parse_args(argv[1:] if ingest else argv)
+    parser.epilog = (
+        "infertop ingest [RUN_ID] [--backfill] stores completed runs; "
+        "infertop migrate-storage --from sqlite:PATH --to postgres copies history"
+    )
+    args = parser.parse_args(argv[1:] if (ingest or migrate_storage) else argv)
     overrides = {
         "root": Path(args.root).expanduser() if args.root else None,
         "db": Path(args.db).expanduser() if args.db else None,
+        "data_dir": Path(args.data_dir).expanduser() if args.data_dir else None,
+        "log_dir": Path(args.log_dir).expanduser() if args.log_dir else None,
         "work_dir": Path(args.work_dir).expanduser() if args.work_dir else None,
         "profile": args.profile,
         "lang": args.lang,
         "ssh_host": args.ssh_host,
         "ssh_command": args.ssh_command,
+        "storage": args.storage,
+        "postgres_dsn": args.postgres_dsn,
+        "postgres_service": args.postgres_service,
     }
     try:
         settings = runtime.configure(load_settings(config_file=args.config, overrides=overrides))
@@ -195,6 +223,15 @@ def main():
         parser.error("--width must be between 40 and 400")
     if args.help_legend:
         print("\n".join("".join(txt for txt, _ in row) for row in display.help_lines(args.width)))
+        return
+    if migrate_storage:
+        if not args.from_spec or not args.to_spec:
+            parser.error("migrate-storage requires --from and --to")
+        try:
+            result = history.migrate_storage(args.from_spec, args.to_spec, settings)
+        except Exception as error:
+            parser.error(str(error))
+        print(history.encoded(result))
         return
     if args.include_synthetic and args.hide_synthetic:
         parser.error("use either --hide-synthetic or --include-synthetic")
@@ -269,7 +306,10 @@ def main():
                 )
             )
         os.execvp("ssh", ssh)
-    db = history.db_path(settings.db)
+    try:
+        db = history.open_storage(settings, db=Path(args.db).expanduser() if args.db else None)
+    except (OSError, ValueError, RuntimeError) as error:
+        parser.error(str(error))
     if args.manual:
         try:
             print(history.encoded(history.ingest_manual(root, db, Path(args.manual).expanduser())))

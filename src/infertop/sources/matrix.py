@@ -54,6 +54,14 @@ class _NoMatrix:
         return []
 
     @staticmethod
+    def pack_speeds(folder):
+        return {}
+
+    @staticmethod
+    def cell_progress(folder, stage, counts):
+        return None
+
+    @staticmethod
     def cell_label(stage):
         return stage or "-"
 
@@ -104,6 +112,14 @@ def dynamics(folder, rows, active_stage=None, elapsed_s=None, limit=4):
 
 def recent_speed_cells(folder, limit=6):
     return active().recent_speed_cells(folder, limit)
+
+
+def pack_speeds(folder):
+    return active().pack_speeds(folder)
+
+
+def cell_progress(folder, stage, counts):
+    return active().cell_progress(folder, stage, counts)
 
 
 def cell_label(stage):

@@ -57,11 +57,13 @@ from infertop.render.common import segment_width as segment_width
 from infertop.render.common import val as val
 from infertop.render.common import wrap_item as wrap_item
 from infertop.render.common import wrapped as wrapped
+from infertop.render.dashboard import compact_age as compact_age
 from infertop.render.dashboard import current_metrics as current_metrics
 from infertop.render.dashboard import dynamics_lines as dynamics_lines
 from infertop.render.dashboard import header as header
 from infertop.render.dashboard import idle_text as idle_text
 from infertop.render.dashboard import live_panel as live_panel
+from infertop.render.dashboard import local_clock_text as local_clock_text
 from infertop.render.dashboard import matrix_plan_cells as matrix_plan_cells
 from infertop.render.dashboard import metric_fields as metric_fields
 from infertop.render.dashboard import metrics as metrics

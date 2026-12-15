@@ -18,6 +18,7 @@ CATALOG: dict[str, str] = {
     "speed 16 = control+panel × 4 PLE × 2 modes · quality 8 = GSM8K/HumanEval × 4 PLE": (
         "speed 16 = control+panel × 4 PLE × 2 режима · quality 8 = GSM8K/HumanEval × 4 PLE"
     ),
+    "then: ARC ×{arcs} · KLD ×{klds} — no estimate": "затем: ARC ×{arcs} · KLD ×{klds} — оценки нет",
     "FINISHED  {stages} stages + {speed_done}/{speed_total} cells": (
         "FINISHED  {stages} стадий + {speed_done}/{speed_total} клеток"
     ),

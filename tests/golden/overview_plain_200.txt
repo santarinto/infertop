@@ -1,22 +1,23 @@
- INFERTOP   RUNNING   proc activity 140s ago   q4sm65-eval-matrix   checkpoints                                                                                        finish ~12:17:55    00:20:00 UTC 
+ INFERTOP   RUNNING   proc activity 140s ago   q4sm65-eval-matrix   checkpoints                                                                                finish ~12:17:55    [UTC+0] UTC 00:20:00 
 RUN    time  plan ~13:00:00             [##########...................................................................................................................]   8.0%   01:02:05   ETA 11:57:55
 STAGE    31  speed-control-cyber-q4km-f16-nospec [########################################################################################............................]  76.1%   00:02:20   ETA 00:00:44
 STEP    1/1  speed-control-cyber-q4km-f16-nospec [########################################################################################............................]  76.1%   00:02:20   ETA 00:00:44
 Now   Speed test · pack cyber-q4km · PLE f16 · no speculation · control 2048×32 · prompt 1/1 · repeat 3/3
-ETA based on: run = manifest 13:00:00 − elapsed | stage = matrix pack n=1 00:03:04 − elapsed 00:02:20 = 00:00:44 | step = matrix pack 00:03:04 − elapsed 00:02:20 = 00:00:44 | last output 5s ago
+ETA based on: run = manifest 13:00:00 − elapsed + ARC/KLD no estimate | stage = matrix pack n=1 00:03:04 − elapsed 00:02:20 = 00:00:44 | step = same | last output 5s ago
 FINISHED  4 stages + 26/96 cells
-1 ok  gsm-convert     00:00:00
-2 ok  freeze-datasets 00:00:00
-3 ok  cpu-tests       00:00:04
-4 ok  build-engine    00:03:14
+1   ok  gsm-convert     00:00:00
+2   ok  freeze-datasets 00:00:00
+3   ok  cpu-tests       00:00:04
+4   ok  build-engine    00:03:14
 NEXT
-  1/6  ud_iq2xs    1gpu      speed 8/16  quality 0/8
-  2/6  gsq-iq3xxs  1gpu      speed 8/16  quality 0/8
-  3/6  ud_iq4xs    1gpu      speed 8/16  quality 0/8
-> 4/6  cyber-q4km  1gpu      speed 2/16  quality 0/8
-  5/6  base-q6     1gpu+ram  speed 0/16  quality 0/8
-  6/6  base-q8_0   1gpu+ram  speed 0/16  quality 0/8
+1/6   ud_iq2xs    1gpu      speed 8/16  quality 0/8
+2/6   gsq-iq3xxs  1gpu      speed 8/16  quality 0/8
+3/6   ud_iq4xs    1gpu      speed 8/16  quality 0/8
+4/6 > cyber-q4km  1gpu      speed 2/16  quality 0/8
+5/6   base-q6     1gpu+ram  speed 0/16  quality 0/8
+6/6   base-q8_0   1gpu+ram  speed 0/16  quality 0/8
 speed 16 = control+panel × 4 PLE × 2 modes · quality 8 = GSM8K/HumanEval × 4 PLE
+then: ARC ×6 · KLD ×7 — no estimate
 LIVE
 cyber-q4km  prefill 1080.2  decode 90.5
 last: 90.5 tok/s accept -
@@ -35,11 +36,11 @@ PROMPT | IN tok | MODE     | OUT tok |   tok/s | accept
      2 |   2048 | nospec   |      32 |    90.5 |      -
      3 |   2048 | nospec   |      32 |    90.5 |      -
 
-DYNAMICS  cells 26/144 · 18.1% · 46.5 cells/h · GPU idle · 0% util
+DYNAMICS  cells 26/144 · 18.1% · 46.5 cells/h
+active  speed-control-cyber-q4km-f16-nospec · elapsed 2m20s · expected 3m04s (76.1%) · last log 5s ago
 recent cells c cyber-q4km bf16 df2  1m05s vs 1m05s +0%
              c cyber-q4km bf16 ns   3m04s vs 3m04s +0%
              c ud_iq4xs q8_0 df2    27s vs 41s -34%
              c ud_iq4xs q8_0 ns     1m18s vs 2m06s -38%
-RAM 34.0/64.0 GiB · swap 2.0/8.0 GiB
 tempo 1.7 prompts/min · 0.9 output tok/s (log tail: 4 results / stage wall time)
 engine log · per-prompt decode tok/s █▁██

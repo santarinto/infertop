@@ -1039,11 +1039,9 @@ class Tests(unittest.TestCase):
             s = mon.snapshot()
         frame, _ = display.frame(s, [], 0, 0, 55, 200)
         screen = "\n".join("".join(t for _, t, _ in row) for row in frame)
-        self.assertIn("GPU idle — CPU stage (nvcc/ptxas)", screen)
-        self.assertIn("CPU host 25.0% · PGID 75.0%", screen)
-        self.assertIn("RAM 34.0/64.0 GiB · swap 2.0/8.0 GiB · PGID disk R/W 16.0/0.5 MiB/s", screen)
-        self.assertNotIn("power 21 W", screen)
-        self.assertNotIn("temp 48°C", screen)
+        self.assertIn("active  build-engine", screen)
+        for removed in ("CPU host", "RAM ", "PGID 75.0%", "PGID disk", "power 21 W", "temp 48°C"):
+            self.assertNotIn(removed, screen)
         self.assertNotIn("▁", screen)
         self.assertNotIn("▄", screen)
         help_frame, _ = display.frame(s, [], 0, 0, 18, 60, help_open=True)
@@ -1098,6 +1096,25 @@ class Tests(unittest.TestCase):
         first = display.panels(s)[2][1][0]
         self.assertTrue(any(color == display.BAD and "lost" in text for text, color in first))
 
+    def test_log_idle_thresholds_scale_with_expected_cell_duration(self):
+        s = self.snap()
+        s["state"] = "running"
+        s["stage"]["estimate_s"] = 2000
+        s["liveness"].update(heartbeat_mtime=None, heartbeat_age_s=None)
+
+        def log_color(age):
+            s["liveness"]["log_age_s"] = age
+            item = next(
+                entry
+                for entry in display.panels(s)[2][1]
+                if isinstance(entry, list) and any(text == "log idle " for text, _ in entry)
+            )
+            return next(color for text, color in item if text == display.compact_age(age))
+
+        self.assertEqual(log_color(2500), display.NORMAL)
+        self.assertEqual(log_color(3500), display.WARN)
+        self.assertEqual(log_color(5500), display.BAD)
+
     def test_tail_falls_back_to_raw_log_when_no_metrics(self):
         output, checkpoint = self.matrix_fixture()
         with checkpoint.open("a") as out:
@@ -1125,8 +1142,176 @@ class Tests(unittest.TestCase):
         self.assertIn("cells 26/144", text)
         self.assertIn("cells/h", text)
         self.assertIn("recent cells", text)
+        self.assertIn("active  speed-control-cyber-q4km-f16-nospec", text)
         self.assertNotIn("power ", text)
         self.assertNotIn("temp ", text)
+
+    def test_matrix_eta_scales_missing_pack_by_speed_and_marks_extras(self):
+        root = self.home / "scaled_root"
+        output = root / "q4sm65-matrix"
+        output.mkdir(parents=True)
+        (output / "packs-declared.tsv").write_text(
+            "fast\t/path/fast.q4iq\t0\t1gpu\nslow\t/path/slow.q4iq\t0\t1gpu\n"
+        )
+        (output / "results.tsv").write_text(
+            "prompt_id\tdecode_tps\tprefill_tps\tquant\tple\tmode\tprompt_set\n"
+            "aggregate\t100.0\t1000\tfast\tbf16\tnospec\tpanel\n"
+            "aggregate\t50.0\t500\tslow\tbf16\tnospec\tpanel\n"
+        )
+        rows = {
+            "speed-control-fast-bf16-nospec": dict(state="ok", duration=100),
+            "speed-control-slow-bf16-nospec": dict(state="ok", duration=200),
+            "gateB-gsm8k-fast-bf16": dict(state="ok", duration=600),
+            "gateB-humaneval-fast-bf16": dict(state="ok", duration=300),
+        }
+        summary = q4sm_matrix.plan_summary(root, rows, active="gateB-gsm8k-slow-bf16", elapsed_s=100)
+        self.assertEqual(summary["current_estimate_s"], 1200)
+        self.assertEqual(summary["current_basis"], "matrix-scaled")
+        self.assertEqual(summary["current_basis_detail"], "50.0 tok/s, n=1")
+        self.assertEqual(summary["current_samples"], 1)
+        self.assertEqual(summary["current_remaining_s"], 1100)
+        self.assertEqual(summary["remaining_s"], 14300)
+        names = [item["name"] for item in summary["extras_pending"]]
+        for expected in ("arc-fast", "arc-slow", "kld-dump-fast", "kld-dump-slow", "kld-compare"):
+            self.assertIn(expected, names)
+        extra_active = q4sm_matrix.plan_summary(root, rows, active="arc-fast", elapsed_s=10)
+        self.assertEqual(extra_active["current_basis"], "matrix-extra")
+        self.assertIsNone(extra_active["current_estimate_s"])
+
+    def test_pack_progress_counts_quality_per_pack(self):
+        self.matrix_fixture()
+        rows = {}
+        for suite in ("gsm8k", "humaneval"):
+            for ple in ("bf16", "f16", "iq4_nl"):
+                rows[f"gateB-{suite}-base-q6-{ple}"] = dict(state="ok")
+        rows["gateB-gsm8k-base-q6-q8_0"] = dict(state="ok")
+        active = "gateB-gsm8k-base-q8_0-bf16"
+        rows[active] = dict(state="running")
+        packs = {pack["name"]: pack for pack in q4sm_matrix.pack_progress(self.run, rows, active)}
+        self.assertEqual(packs["base-q6"]["quality"], 7)
+        self.assertEqual(packs["base-q8_0"]["quality"], 0)
+        self.assertTrue(packs["base-q8_0"]["active"])
+
+    def test_finished_and_next_numbers_share_left_boundary(self):
+        s = self._matrix_snapshot("align_root")
+        s["completed"].append(dict(i=181, name="speed-aggregate", state="ok", elapsed_s=0))
+        (_, finished), (_, upcoming), _ = display.panels(s)
+        stage_rows = [display.item_text(item) for item in finished if item[0][1] == display.NORMAL]
+        pack_rows = [display.item_text(item) for item in upcoming if "speed " in display.item_text(item)]
+        self.assertTrue(any(row.startswith("181 ") for row in stage_rows))
+        numeric_rows = [row for row in stage_rows + pack_rows if row and row[0].isdigit()]
+        self.assertGreaterEqual(len(numeric_rows), 10)
+        bounds = {len(row) - len(row.lstrip()) for row in numeric_rows}
+        self.assertEqual(bounds, {0})
+        self.assertTrue(all(row[:3] in ("1  ", "2  ", "3  ", "4  ", "181") or "/" in row[:3] for row in numeric_rows))
+        stage_numbers = [row for row in stage_rows if row and row[0].isdigit()]
+        self.assertEqual(len({row.index("ok") for row in stage_numbers}), 1)
+
+    def test_header_clock_uses_system_offset_and_zone(self):
+        moment = events.timestamp("2026-03-04T05:06:07Z")
+        with utc_timezone():
+            self.assertEqual(display.local_clock_text(moment), "[UTC+0] UTC 05:06:07")
+        old_tz = os.environ.get("TZ")
+        os.environ["TZ"] = "MSK-3"
+        time.tzset()
+        try:
+            text = display.local_clock_text(moment)
+        finally:
+            if old_tz is None:
+                os.environ.pop("TZ", None)
+            else:
+                os.environ["TZ"] = old_tz
+            time.tzset()
+        self.assertTrue(text.startswith("[UTC+3] "))
+        self.assertTrue(text.endswith(" 08:06:07"))
+
+    def test_process_cmdline_is_sanitized_and_dynamics_show_active_command(self):
+        fake = self.home / "fake-proc-cmd"
+        entry = fake / "77"
+        entry.mkdir(parents=True)
+        (entry / "cmdline").write_bytes(
+            b"python3\0/srv/private/tools/eval_accuracy.py\0--model\0/data/models/qwen4_q8_0.q4iq\0--temp\x000\x00"
+        )
+        with patch.object(probe, "PROC", fake):
+            command = probe.cmdline("77")
+        self.assertIn("eval_accuracy.py", command)
+        self.assertIn("qwen4_q8_0.q4iq", command)
+        self.assertNotIn("/srv/", command)
+        self.assertNotIn("/data/", command)
+        self.assertIn("--temp 0", command)
+
+        s = self._matrix_snapshot("dyn_detail")
+        s["stage"].update(
+            name="gateB-gsm8k-base-q8_0-bf16",
+            elapsed_s=2400,
+            estimate_s=3600,
+            percent=66.7,
+        )
+        s["substep"].update(
+            name="gateB-gsm8k-base-q8_0-bf16",
+            elapsed_s=2400,
+            estimate_s=3600,
+            percent=66.7,
+        )
+        s["liveness"]["log_age_s"] = 2300
+        s["liveness"]["processes"] = [
+            dict(
+                pid=100,
+                name="python3",
+                state="S",
+                elapsed_s=2400,
+                cmdline=(
+                    "python3 eval_accuracy.py --suite gsm8k --model qwen4_q8_0.q4iq "
+                    "--ple-gguf Qwen4-35B-A3B-engram-BF16.gguf_file --max-seq 4096 "
+                    "--kv bf16 --temp 0 --seed 42"
+                ),
+            ),
+            dict(
+                pid=101,
+                name="qwen4_fast_iq_s",
+                state="R",
+                elapsed_s=2399,
+                cmdline=(
+                    "qwen4_fast_iq_sm75 --mode nospec --model qwen4_q8_0.q4iq --max-new 512 --temp 0"
+                ),
+            ),
+        ]
+        s["matrix"]["progress"] = dict(done=12, total=200, source="test")
+        lines = [display.item_text(item) for item in display.dynamics_lines(s, width=80)]
+        text = "\n".join(lines)
+        self.assertIn("active  gateB-gsm8k-base-q8_0-bf16", text)
+        self.assertIn("elapsed 40m00s", text)
+        self.assertIn("expected 1h00m00s (66.7%)", text)
+        self.assertIn("last log 38m20s ago", text)
+        self.assertIn("cell progress  12/200 tasks (6.0%)", text)
+        self.assertIn("active cmd  python3 eval_accuracy.py --suite gsm8k", text)
+        self.assertIn("--model qwen4_q8_0.q4iq", text)
+        command_lines = [line for line in lines if line.startswith("active cmd") or line.startswith(" " * 12)]
+        self.assertGreaterEqual(len(command_lines), 3)
+        self.assertTrue(all(len(line) <= 80 for line in command_lines))
+        for removed in ("CPU host", "PGID disk", "PGID 75.0%", "swap ", "power "):
+            self.assertNotIn(removed, text)
+
+    def test_cell_progress_reads_partial_files_and_log_counters(self):
+        output, _checkpoint = self.matrix_fixture()
+        gateb = output / "gateb"
+        gateb.mkdir()
+        (gateb / "arc-base-q8_0_arc_items.jsonl").write_text("{}\n{}\n{}\n")
+        self.assertEqual(
+            q4sm_matrix.cell_progress(self.run, "arc-base-q8_0", {}),
+            dict(done=3, total=500, source="arc-base-q8_0_arc_items.jsonl"),
+        )
+        (gateb / "gsm8k-bf16__base-q8_0_gsm8k200.json").write_text(
+            json.dumps({"CUSTOM": {"details": [{"idx": 0}, {"idx": 1}]}})
+        )
+        self.assertEqual(
+            q4sm_matrix.cell_progress(self.run, "gateB-gsm8k-base-q8_0-bf16", {}),
+            dict(done=2, total=200, source="gsm8k-bf16__base-q8_0_gsm8k200.json"),
+        )
+        self.assertEqual(
+            q4sm_matrix.cell_progress(self.run, "gateB-gsm8k-base-q8_0-bf16", {"prompt": 7}),
+            dict(done=7, total=200, source="log"),
+        )
 
     def test_matrix_eta_uses_completed_cells_same_kind_pack(self):
         output, _checkpoint = self.matrix_fixture()
@@ -1229,6 +1414,7 @@ class Tests(unittest.TestCase):
         now = events.timestamp(MATRIX_NOW)
         with (
             patch("infertop.sources.host.leader", return_value=True),
+            patch("infertop.sources.host.group", return_value=([], "", None)),
             patch("infertop.services.monitor.time.time", return_value=now),
             patch("infertop.sources.host.Devices.poll", return_value=[card]),
         ):
@@ -1245,6 +1431,8 @@ class Tests(unittest.TestCase):
         self.assertIsNotNone(s["stage"]["eta_s"])
         self.assertIsNotNone(s["substep"]["percent"])
         self.assertIn("cyber-q4km  prefill 1080.2  decode 90.5", plain)
+        self.assertIn("ARC/KLD no estimate", plain)
+        self.assertIn("then: ARC ×6 · KLD ×7 — no estimate", plain)
         for missing in (
             "31/?",
             "ETA --:--:--",

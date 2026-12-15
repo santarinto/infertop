@@ -1,4 +1,4 @@
-"""Read-only process and device probes. Never expose argv or full paths."""
+"""Read-only process and device probes. Process argv is path-sanitized."""
 
 import os
 import re
@@ -36,6 +36,22 @@ KNOWN = {
 }
 MODEL_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,80}\.(?:q4iq|gguf|gguf_file|safetensors)")
 CPU_WORKERS = {"nvcc", "ptxas", "g++", "cc1plus", "sha256sum", "ple_gguf_test"}
+CMD_PATH_RE = re.compile(r"(?<![A-Za-z0-9_.~-])/(?:[A-Za-z0-9_.~+-]+/)*([A-Za-z0-9_.~+-]+)")
+
+
+def cmdline(pid):
+    try:
+        raw = (PROC / str(pid) / "cmdline").read_bytes()[:8192]
+    except OSError:
+        return ""
+    args = []
+    for part in raw.split(b"\0"):
+        if not part:
+            continue
+        text = "".join(ch if ch.isprintable() else " " for ch in part.decode(errors="replace")).strip()
+        if text:
+            args.append(CMD_PATH_RE.sub(r"\1", text))
+    return " ".join(args)[:2000]
 
 
 def fields(pid):
@@ -130,6 +146,8 @@ def _group_member(entry, pgid, hz, uptime):
         start_ticks=int(f[19]),
         cpu_ticks=int(f[11]) + int(f[12]),
     )
+    if command := cmdline(entry.name):
+        process["cmdline"] = command
     if name == "sha256sum" and (target := hash_target(entry)):
         process["target"] = target
     io = counters(entry / "io")

@@ -493,10 +493,12 @@ class Monitor:
         return matrix.plan_summary(self.path, rows, active, stage_elapsed) if tl["matrix"] else None
 
     def _current_estimate(self, active, matrix_plan, rows):
-        if matrix_plan and matrix_plan.get("current_estimate_s") is not None:
+        if matrix_plan and (
+            matrix_plan.get("current_estimate_s") is not None or matrix_plan.get("current_basis")
+        ):
             return (
-                matrix_plan["current_estimate_s"],
-                matrix_plan["current_basis"],
+                matrix_plan.get("current_estimate_s"),
+                matrix_plan.get("current_basis"),
                 matrix_plan["current_samples"],
             )
         return events.estimate(active, self.history, rows) if active else (None, None, 0)
@@ -561,6 +563,7 @@ class Monitor:
         sub_pct = percent(counts["done"], counts.get("total")) if "done" in counts else None
         matrix_plan = self._matrix_plan(tl, rows, active, stage_elapsed)
         expected, basis, n = self._current_estimate(active, matrix_plan, rows)
+        basis_detail = matrix_plan.get("current_basis_detail") if matrix_plan else None
         variant_budget = None
         if active in gate_b_stages() and sub_i:
             durations = rows[active].get("durations", {})
@@ -602,11 +605,13 @@ class Monitor:
                     sub_pct=sub_pct,
                     expected=expected,
                     basis=basis,
+                    basis_detail=basis_detail,
                     samples=n,
                     stage_pct=stage_pct,
                     remaining=remaining,
                     sub_expected=sub_expected,
                     sub_basis=sub_basis,
+                    sub_basis_detail=basis_detail,
                     sub_eta=sub_eta,
                 ),
             )
@@ -632,11 +637,13 @@ class Monitor:
             sub_pct=sub_pct,
             expected=expected,
             basis=basis,
+            basis_detail=basis_detail,
             samples=n,
             stage_pct=stage_pct,
             remaining=remaining,
             sub_expected=sub_expected,
             sub_basis=sub_basis,
+            sub_basis_detail=basis_detail,
             sub_eta=sub_eta,
             eta=eta,
             total=total,
@@ -742,6 +749,7 @@ class Monitor:
                 ),
                 estimate=est.get("matrix_plan"),
                 dynamics=matrix.dynamics(self.path, rows, active, elapsed),
+                progress=matrix.cell_progress(self.path, active, counts),
             )
         return dict(
             schema_version=1,
@@ -765,6 +773,7 @@ class Monitor:
                 eta_s=est["remaining"],
                 estimate_s=est["expected"],
                 basis=est["basis"],
+                basis_detail=est.get("basis_detail"),
                 samples=est["samples"],
             ),
             substep=dict(
@@ -776,6 +785,7 @@ class Monitor:
                 eta_s=est["sub_eta"],
                 estimate_s=est["sub_expected"],
                 basis=est["sub_basis"],
+                basis_detail=est.get("sub_basis_detail"),
                 next=steps[est["sub_i"] or 0 :],
             ),
             completed=done,

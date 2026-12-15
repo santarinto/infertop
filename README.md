@@ -14,7 +14,7 @@ The monitor is strictly an observer:
 
 - It never starts, stops, signals, locks or modifies a run. It does not import or execute run scripts.
 - Files are opened with `O_RDONLY | O_NOFOLLOW | O_NONBLOCK`, checked to be regular files, and bounded reads/tails are used for large logs.
-- Stage commands and arbitrary log text are never shown verbatim in structured output; tail/projection lines are sanitized and truncated.
+- Stage commands and arbitrary log text are sanitized before display; tail/projection lines are truncated and the current process command line has absolute paths reduced to basenames.
 - The only subprocess used by the core is a fixed, read-only `nvidia-smi --query-gpu=...` call. `--no-gpu` disables it.
 - The only network operation is the optional SSH transport configured by the user (`--ssh-host` / `ssh.host`); no data is sent anywhere else.
 - History writes (`infertop ingest`) only touch the configured SQLite database. The optional progress writer (`python -m infertop.writer.progress`) is separate and opt-in for new jobs.

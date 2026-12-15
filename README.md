@@ -25,6 +25,8 @@ The monitor is strictly an observer:
 
 ```bash
 pip install .
+# optional PostgreSQL backend:
+pip install ".[postgres]"
 # or, for development (ruff + mypy):
 pip install -e ".[dev]"
 ```
@@ -37,7 +39,7 @@ uv pip install .
 uv pip install -e ".[dev]"
 ```
 
-This installs the `infertop` console script and also enables `python -m infertop`.
+This installs the `infertop` console script and also enables `python -m infertop`. The optional `postgres` extra adds `psycopg` 3 for the PostgreSQL history backend; SQLite remains the dependency-free default.
 
 ### Versioned local install
 
@@ -125,9 +127,16 @@ Default config path: `~/.config/infertop/config.toml` (or `$XDG_CONFIG_HOME/infe
 # ~/.config/infertop/config.toml
 profile = "generic"          # optional profile name
 root = "~/runs"              # directory with run folders
-db = "~/history.db"          # SQLite history database
+db = "~/history.db"          # optional explicit SQLite history database
+data_dir = "~/data/infertop" # persistent data base (default: ~/.local/share/infertop)
+log_dir = "~/data/infertop/logs" # logs (default: data_dir/logs)
 work_dir = "~/work"          # optional base directory allowed for run scripts
 lang = "en"                  # "en" (default) or "ru"
+storage = "sqlite"           # "sqlite" (default) or "postgres"
+
+[postgres]
+service = "infertop"         # libpq service from pg_service.conf; or use dsn = "host=... dbname=... user=..."
+# dsn = "host=127.0.0.1 port=5432 dbname=infertop user=infertop"
 
 [ssh]
 host = "bench-node"          # optional: forward to this SSH host when no local run exists
@@ -135,9 +144,26 @@ command = "infertop"         # remote command (exec is prepended automatically)
 local_hostname = "bench-node" # optional: treat this hostname as local
 ```
 
-Environment variables: `INFERTOP_CONFIG`, `INFERTOP_PROFILE`, `INFERTOP_ROOT`, `INFERTOP_DB`, `INFERTOP_WORK_DIR`, `INFERTOP_LANG`, `INFERTOP_SSH_HOST`, `INFERTOP_SSH_COMMAND`, `INFERTOP_LOCAL_HOSTNAME`, and `INFERTOP_RUN_DIR` (for the opt-in writer).
+Environment variables: `INFERTOP_CONFIG`, `INFERTOP_PROFILE`, `INFERTOP_ROOT`, `INFERTOP_DB`, `INFERTOP_DATA_DIR`, `INFERTOP_LOG_DIR`, `INFERTOP_WORK_DIR`, `INFERTOP_LANG`, `INFERTOP_STORAGE`, `INFERTOP_POSTGRES_DSN`, `INFERTOP_POSTGRES_SERVICE`, `INFERTOP_SSH_HOST`, `INFERTOP_SSH_COMMAND`, `INFERTOP_LOCAL_HOSTNAME`, and `INFERTOP_RUN_DIR` (for the opt-in writer).
 
-CLI flags map directly: `--config`, `--profile`, `--root`, `--db` (alias `--history-db`), `--work-dir`, `--lang`, `--ssh-host`, `--ssh-command`.
+CLI flags map directly: `--config`, `--profile`, `--root`, `--db` (alias `--history-db`), `--data-dir`, `--log-dir`, `--storage`, `--postgres-dsn`, `--postgres-service`, `--work-dir`, `--lang`, `--ssh-host`, `--ssh-command`.
+
+### Data paths
+
+`data_dir` defaults to `$XDG_DATA_HOME/infertop` (or `~/.local/share/infertop`) and `log_dir` defaults to `data_dir/logs`. The default SQLite history lives at `data_dir/history.db`; an explicit `db`/`--db` overrides it (the bundled q4sm profile keeps its legacy default database path unless `data_dir` is explicitly configured). Error logs go to `log_dir/error.log` (`INFERTOP_LOG` overrides the exact file). Installed code, venvs and the `current` symlink created by `deploy/install-local.sh` stay under the XDG data directory on their own. Run directories and launcher logs read by infertop are never written by the monitor; the opt-in writer only creates `progress.txt`/heartbeat files inside the run directory as requested by the launcher.
+
+Storage backends:
+
+- `storage = "sqlite"` (default): no external dependencies, schema version 2, read-only URI reads, transactional UPSERT.
+- `storage = "postgres"`: requires the `postgres` extra (`psycopg` 3). The schema is one `runs` table with `payload JSONB` and the same `run_id` / `meta_mtime_ns` UPSERT semantics. Configure either a libpq service name (`service = "infertop"` in `~/.pg_service.conf`) or a DSN; never put passwords in `config.toml` — use `~/.pgpass` (mode 600) or `PGPASSWORD` from the environment.
+
+`deploy/postgres/create.sql` creates the separate `infertop` role, database and schema (run it as a PostgreSQL superuser; set the role password separately with psql `\password`). To copy history from SQLite to PostgreSQL idempotently with row-count and payload-hash verification:
+
+```bash
+infertop migrate-storage --from sqlite:/path/to/history.db --to postgres
+```
+
+The command can also target `sqlite:PATH` for a local copy.
 
 ### Profiles
 
@@ -164,7 +190,7 @@ CREATE TABLE runs(
 );
 ```
 
-Each `payload` is a JSON object containing `run_id`, `kind`, `status`, `source`, `source_path`, `started_at`, `started`, `finished_at`, `exit_code`, `protocol`, `gate_stages`, `verifications`, and a list of `measurements`. A measurement carries its own `protocol`, `phase`, `source_path`, merge/benchmark metrics (`prefill_tps`, `decode_tps`, `avg_accept`, `ttft_s`, `vram_peak_mib`, `host_rss_kb`) and optional pack size fields (`bpw`, `pack_bytes`). Schema version 1 payloads are upgraded on write; reads are always read-only (`mode=ro`).
+Each `payload` is a JSON object containing `run_id`, `kind`, `status`, `source`, `source_path`, `started_at`, `started`, `finished_at`, `exit_code`, `protocol`, `gate_stages`, `verifications`, and a list of `measurements`. The PostgreSQL backend stores the same payload in a `runs(run_id TEXT PRIMARY KEY, meta_mtime_ns BIGINT NOT NULL, payload JSONB NOT NULL)` table with schema version recorded in the table comment. A measurement carries its own `protocol`, `phase`, `source_path`, merge/benchmark metrics (`prefill_tps`, `decode_tps`, `avg_accept`, `ttft_s`, `vram_peak_mib`, `host_rss_kb`) and optional pack size fields (`bpw`, `pack_bytes`). Schema version 1 payloads are upgraded on write; reads are always read-only (`mode=ro`).
 
 Ingest is transactional and idempotent: unchanged `meta.json` files are skipped by mtime, changed runs are refreshed, and the parse/DB caches are invalidated after each ingest.
 

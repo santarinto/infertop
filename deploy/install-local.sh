@@ -128,23 +128,11 @@ name="${version}-${short_sha}"
 target="$versions_dir/$name"
 mkdir -p "$versions_dir" "$bin_dir" "$(dirname -- "$history_file")"
 
-if [[ ! -x "$target/bin/infertop" ]]; then
-    build_dir="$versions_dir/.build-$name-$$"
-    cleanup() {
-        if [[ -n "${build_dir:-}" ]]; then
-            rm -rf -- "$build_dir"
-        fi
-    }
-    trap cleanup EXIT
-    rm -rf -- "$build_dir"
-    "$python_bin" -m venv "$build_dir"
-    "$build_dir/bin/python" -m pip install --disable-pip-version-check "$source_dir"
-    if [[ -d "$target" ]]; then
-        rm -rf -- "$target"
-    fi
-    mv -- "$build_dir" "$target"
-    build_dir=""
-    trap - EXIT
+if ! "$target/bin/infertop" --version >/dev/null 2>&1; then
+    rm -rf -- "$target"
+    "$python_bin" -m venv "$target"
+    "$target/bin/python" -m pip install --disable-pip-version-check "$source_dir"
+    "$target/bin/infertop" --version >/dev/null
 fi
 
 switch_current "$target"

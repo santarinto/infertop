@@ -57,7 +57,7 @@ It atomically switches the `~/.local/share/infertop/current` symlink to the new 
 ./deploy/install-local.sh --rollback
 ```
 
-Defaults can be overridden with environment variables: `INFERTOP_SOURCE_DIR` (checkout to install, default repo root), `INFERTOP_DATA_DIR` (base data directory), `INFERTOP_VERSIONS_DIR`, `INFERTOP_CURRENT_LINK`, `INFERTOP_BIN_DIR`, `INFERTOP_BIN_LINK`, `INFERTOP_HISTORY_FILE`, `INFERTOP_KEEP` (default `3`) and `PYTHON` (Python interpreter used to create the venv). Reinstalling an already installed `<version>-<sha>` reuses that directory.
+Defaults can be overridden with environment variables: `INFERTOP_SOURCE_DIR` (checkout to install, default repo root), `INFERTOP_DATA_DIR` (base data directory), `INFERTOP_VERSIONS_DIR`, `INFERTOP_CURRENT_LINK`, `INFERTOP_BIN_DIR`, `INFERTOP_BIN_LINK`, `INFERTOP_HISTORY_FILE`, `INFERTOP_KEEP` (default `3`), `INFERTOP_EXTRAS` (for example `postgres` to install `infertop[postgres]`), `INFERTOP_FORCE=1` (rebuild an already installed version) and `PYTHON` (Python interpreter used to create the venv). Reinstalling an already installed `<version>-<sha>` reuses that directory unless `INFERTOP_FORCE=1` is set.
 
 ## Quick start
 

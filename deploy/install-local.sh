@@ -128,10 +128,14 @@ name="${version}-${short_sha}"
 target="$versions_dir/$name"
 mkdir -p "$versions_dir" "$bin_dir" "$(dirname -- "$history_file")"
 
-if ! "$target/bin/infertop" --version >/dev/null 2>&1; then
+if [[ "${INFERTOP_FORCE:-0}" == "1" ]] || ! "$target/bin/infertop" --version >/dev/null 2>&1; then
     rm -rf -- "$target"
     "$python_bin" -m venv "$target"
-    "$target/bin/python" -m pip install --disable-pip-version-check "$source_dir"
+    install_spec="$source_dir"
+    if [[ -n "${INFERTOP_EXTRAS:-}" ]]; then
+        install_spec="${source_dir}[${INFERTOP_EXTRAS}]"
+    fi
+    "$target/bin/python" -m pip install --disable-pip-version-check "$install_spec"
     "$target/bin/infertop" --version >/dev/null
 fi
 

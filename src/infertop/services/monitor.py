@@ -80,6 +80,14 @@ RAW_TAIL_RE = re.compile(
     r"^Experts resident|^Ready! |^  embed_tokens |SUMMARY|passed|\bFAIL\b"
     r"|racecheck|synccheck|Suffix rollback|Sampled token"
 )
+ABS_PATH_RE = re.compile(r"(?<![A-Za-z0-9_.-])/(?:[A-Za-z0-9_.~-]+/)*([A-Za-z0-9_.-]+)")
+
+
+def sanitize_tail_line(line, limit=200):
+    """Make an arbitrary log line safe for the fallback tail view."""
+    text = "".join(ch if ch.isprintable() else " " for ch in line).strip()
+    text = ABS_PATH_RE.sub(r"\1", text)
+    return text[:limit]
 
 
 def quant_from_script(script_text):
@@ -253,6 +261,7 @@ class Monitor:
         self._tail_scanner = LiveScanner()
         self._live_rows: deque[Any] = deque(maxlen=120)
         self._raw_tail: deque[str] = deque(maxlen=64)
+        self._log_tail: deque[str] = deque(maxlen=64)
         self._log_reader = probe.IncrementalTail()
         self._log_projector = probe.Projector()
         self._live_pending = ""
@@ -398,8 +407,10 @@ class Monitor:
         if new_log:
             self._log_projector.reset()
             self._log_projector.feed(new_text or raw, reset=True, flush=True)
+            self._log_tail = deque(raw.splitlines()[-64:], maxlen=64)
         elif new_text:
             self._log_projector.feed(new_text)
+            self._log_tail = deque(raw.splitlines()[-64:], maxlen=64)
         stage_counts, lines = self._log_projector.snapshot()
         if tl["source"] == "progress" and last:
             stage_counts.update(rows[last].get("counters", {}))
@@ -411,6 +422,9 @@ class Monitor:
         else:
             current, detail = self._scratch_parsed
         self.tail = (lines + (["--- engine stdout ---"] + detail if detail else []))[-60:]
+        if not self.tail and log_path is not None:
+            fallback = [sanitize_tail_line(line) for line in self._log_tail if line.strip()]
+            self.tail = fallback[-20:]
         return raw, log_time, log, new_log, new_text, log_identity, stage_counts, lines, current, detail
 
     def _update_live_scan(self, raw, new_log, new_text, log_identity, exclude_live, quant):

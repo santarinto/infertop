@@ -430,7 +430,7 @@ def frame(
                 full = hdr + " ----- " + title + " / parsed metrics "
                 strip = full if len(full) <= left_w - 1 else hdr + " ---- TAIL"
                 return strip, [[(line, NORMAL)] for line in tbl[1:]]
-            strip = " " + title + " / parsed metrics "
+            strip = " " + title + " / raw log tail "
             raw = tail if tail else (s.get("raw_tail") or [])
             data = []
             for line in raw:
@@ -503,7 +503,7 @@ def frame(
                 strip = tbl[0] + " ----- " + title + " / parsed metrics "
                 tail_data = [[(line, NORMAL)] for line in tbl[1:]]
             else:
-                strip = " " + title + "   /   parsed metrics "
+                strip = " " + title + "   /   raw log tail "
                 tail_data = lines
             put(top_y, 0, strip.ljust(width, "-")[:width], TITLE)
             body_rows = bottom_h - 1

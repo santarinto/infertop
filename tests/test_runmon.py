@@ -518,9 +518,13 @@ class Tests(unittest.TestCase):
         self.assertEqual(item_text := display.item_text(title), "FINISHED  2/-  1 stages failed")
         self.assertEqual(title[1][1], display.ACCENT)
         fail_row = items[1]
-        self.assertEqual(fail_row[1], ("fail ", display.BAD))
+        self.assertEqual(fail_row[1], ("fail", display.BAD))
         self.assertEqual(fail_row[0][1], display.NORMAL)
         self.assertEqual(fail_row[2][1], display.NORMAL)
+        ok_text = display.item_text(items[0])
+        fail_text = display.item_text(fail_row)
+        self.assertEqual(ok_text.index("build"), fail_text.index("gateA-s3-iq4"))
+        self.assertEqual(ok_text.rindex("00:00:03"), fail_text.rindex("00:00:09"))
 
     def test_header_flags_removed_and_stage_color_rules(self):
         s = self.snap()
@@ -933,7 +937,9 @@ class Tests(unittest.TestCase):
                 for text, color in lines
             )
         )
-        self.assertIn("pack 1/6 ud_iq2xs · speed 0/16 · quality 0/8", display.item_text(display.panels(s)[1][1][0]))
+        first_pack = display.item_text(display.panels(s)[1][1][0])
+        for part in ("1/6", "ud_iq2xs", "speed 0/16", "quality 0/8"):
+            self.assertIn(part, first_pack)
 
     def test_declared_duration_priority_overrun_and_single_step_history(self):
         start = events.timestamp(self.meta["start_ts"])
@@ -977,8 +983,8 @@ class Tests(unittest.TestCase):
         self.assertEqual(s["completed"][-1]["state"], "cached")
         finished = [display.item_text(item) for item in display.panels(s)[0][1]]
         upcoming = [display.item_text(item) for item in display.panels(s)[1][1]]
-        self.assertNotIn("pack 1/6 ud_iq2xs · speed 1/16 · quality 0/8", finished)
-        self.assertIn("pack 1/6 ud_iq2xs · speed 1/16 · quality 0/8", upcoming)
+        self.assertFalse(any("1/6" in item and "speed 1/16" in item for item in finished))
+        self.assertTrue(any("1/6" in item and "speed 1/16" in item and "quality 0/8" in item for item in upcoming))
         self.assertTrue(all("speed-control" not in item for item in finished))
         dyn = "\n".join(display.item_text(item) for item in display.dynamics_lines(s))
         self.assertIn("log tail: 1 results / stage wall time", dyn)
@@ -1036,11 +1042,91 @@ class Tests(unittest.TestCase):
         self.assertIn("GPU idle — CPU stage (nvcc/ptxas)", screen)
         self.assertIn("CPU host 25.0% · PGID 75.0%", screen)
         self.assertIn("RAM 34.0/64.0 GiB · swap 2.0/8.0 GiB · PGID disk R/W 16.0/0.5 MiB/s", screen)
-        self.assertIn("power 21 W · temp 48°C", screen)
+        self.assertNotIn("power 21 W", screen)
+        self.assertNotIn("temp 48°C", screen)
         self.assertNotIn("▁", screen)
         self.assertNotIn("▄", screen)
         help_frame, _ = display.frame(s, [], 0, 0, 18, 60, help_open=True)
         self.assertIn("INFERTOP   HELP", "".join(t for row in help_frame for _, t, _ in row))
+
+    def test_liveness_human_labels_compact_ages_and_colors(self):
+        s = self.snap()
+        lv = s["liveness"]
+        lv.update(
+            pgid=123,
+            leader=True,
+            processes=[dict(pid=1, name="python3", state="S", elapsed_s=10)],
+            log_age_s=997,
+            checkpoint_age_s=65,
+            heartbeat_mtime=None,
+            heartbeat_age_s=None,
+            engine_mtime=None,
+            engine_age_s=None,
+            progress_mtime=None,
+            progress_age_s=None,
+        )
+        info = display.panels(s)[2][1]
+        lines = [
+            "".join(text for text, _ in item) if isinstance(item, list) else display.item_text(item)
+            for item in info
+        ]
+        text = "\n".join(lines)
+        self.assertIn("Process group 123", text)
+        self.assertIn("leader", text)
+        self.assertIn("alive", text)
+        self.assertIn("1 proc", text)
+        self.assertIn("last checkpoint 1m05s ago", text)
+        self.assertIn("16m37s", text)
+        log_item = next(item for item in info if isinstance(item, list) and any(t == "log idle " for t, _ in item))
+        age_segment = next((t, color) for t, color in log_item if t == "16m37s")
+        self.assertEqual(age_segment[1], display.BAD)
+        lv["log_age_s"] = 400
+        log_item = next(
+            item
+            for item in display.panels(s)[2][1]
+            if isinstance(item, list) and any(t == "log idle " for t, _ in item)
+        )
+        self.assertEqual(next(color for _, color in log_item if _ == "6m40s"), display.WARN)
+        lv["log_age_s"] = 120
+        log_item = next(
+            item
+            for item in display.panels(s)[2][1]
+            if isinstance(item, list) and any(t == "log idle " for t, _ in item)
+        )
+        self.assertEqual(next(color for _, color in log_item if _ == "2m00s"), display.NORMAL)
+        lv["leader"] = False
+        first = display.panels(s)[2][1][0]
+        self.assertTrue(any(color == display.BAD and "lost" in text for text, color in first))
+
+    def test_tail_falls_back_to_raw_log_when_no_metrics(self):
+        output, checkpoint = self.matrix_fixture()
+        with checkpoint.open("a") as out:
+            out.write(
+                "2026-01-02T00:22:00Z\tok: build-engine\n"
+                "2026-01-02T00:23:00Z\tstart: gateB-humaneval-base-q8_0-q8_0\n"
+            )
+        log = output / "gateB-humaneval-base-q8_0-q8_0.log"
+        log.write_text(
+            "Tokenizer loaded. Stop IDs: [1, 2]\n"
+            "[HumanEval-164] Running CUSTOM (--model /private/models/qwen4_q6.q4iq --seed 42) ...\n"
+        )
+        mon = Monitor(self.root, "trial", False)
+        s = mon.snapshot()
+        self.assertEqual(s["tail_rows"], [])
+        tail_text = "\n".join(mon.tail)
+        self.assertIn("[HumanEval-164] Running CUSTOM", tail_text)
+        self.assertIn("qwen4_q6.q4iq", tail_text)
+        self.assertNotIn("/private/", tail_text)
+        self.assertIn("[HumanEval-164] Running CUSTOM", display.plain(s, mon.tail))
+
+    def test_matrix_dynamics_reports_cell_pace_and_durations(self):
+        s = self._matrix_snapshot("dyn_root")
+        text = "\n".join(display.item_text(item) for item in display.dynamics_lines(s))
+        self.assertIn("cells 26/144", text)
+        self.assertIn("cells/h", text)
+        self.assertIn("recent cells", text)
+        self.assertNotIn("power ", text)
+        self.assertNotIn("temp ", text)
 
     def test_matrix_eta_uses_completed_cells_same_kind_pack(self):
         output, _checkpoint = self.matrix_fixture()
@@ -1197,9 +1283,11 @@ class Tests(unittest.TestCase):
         finished_text = [display.item_text(item) for item in finished]
         upcoming_text = [display.item_text(item) for item in upcoming]
         self.assertFalse(any(item.startswith("pack ") for item in finished_text))
-        pack_lines = [item for item in upcoming_text if item.startswith("pack ")]
+        pack_lines = [item for item in upcoming_text if "speed " in item and "/16" in item]
         self.assertEqual(len(pack_lines), 6)
         self.assertTrue(all("quality 0/8" in item for item in pack_lines))
+        self.assertEqual(len({item.index("speed ") for item in pack_lines}), 1)
+        self.assertEqual(len({item.index("quality ") for item in pack_lines}), 1)
 
         rows, _ = display.frame(s, s.get("raw_tail"), 0, 0, 85, 223)
         text = render_frame(rows, 223)

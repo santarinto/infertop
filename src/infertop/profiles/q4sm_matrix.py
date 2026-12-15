@@ -191,10 +191,10 @@ def dynamics(folder, rows, active=None, elapsed_s=None, limit=4):
         if isinstance(duration, (int, float)) and duration > 0:
             completed.append((stage, c, float(duration), row))
     completed.sort(key=lambda item: (item[3].get("end") or 0, item[3].get("start") or 0, item[0]))
+    maps = _averages([(stage, c, duration) for stage, c, duration, _row in completed])
     recent = []
     for stage, c, duration, row in completed[-limit:]:
-        peers = [(s, cc, d) for s, cc, d, _r in completed if s != stage]
-        expected, samples, basis = _pick_average(_averages(peers), c)
+        expected, samples, basis = _pick_average(maps, c)
         delta = round((duration / expected - 1) * 100, 1) if expected else None
         recent.append(
             dict(

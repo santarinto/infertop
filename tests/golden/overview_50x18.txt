@@ -7,9 +7,9 @@ Speed test · pack cyber-q4km · PLE f16 · no
 speculation · control 2048×32 · prompt 1/1 ·
 repeat 3/3
 LIVENESS / GPU
-PGID 3147505   leader True   group 2
-checkpoint 5s
-log 5s
+Process group 3147505 · leader ✓ alive · 2 procs
+last checkpoint 5s ago
+log idle 5s
 GPU0    0%  1275 MHz   53°C   2867 / 23040 MiB
     PID  S  PROCESS               ELAPSED
 3147505  S  python3              01:02:05

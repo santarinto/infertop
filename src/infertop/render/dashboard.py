@@ -15,10 +15,12 @@ from infertop.render.common import (
     NO_ESTIMATE,
     NORMAL,
     TITLE,
+    WARN,
     ago,
     clock,
     ellipsize,
     item_text,
+    unicode_terminal,
     val,
     wrapped,
 )
@@ -145,64 +147,125 @@ def progress(label, index, name, item, width, color):
     return rows
 
 
+def compact_age(seconds):
+    """Compact human age: 42s, 16m37s, 1h02m03s, 2d03h04m05s."""
+    if seconds is None:
+        return "-"
+    total = max(0, int(seconds))
+    days, rem = divmod(total, 86400)
+    hours, rem = divmod(rem, 3600)
+    minutes, secs = divmod(rem, 60)
+    if days:
+        return f"{days}d{hours:02d}h{minutes:02d}m{secs:02d}s"
+    if hours:
+        return f"{hours}h{minutes:02d}m{secs:02d}s"
+    if minutes:
+        return f"{minutes}m{secs:02d}s"
+    return f"{secs}s"
+
+
+LOG_WARN_SECONDS = 300
+LOG_BAD_SECONDS = 900
+
+
+def _pack_table(pack_items, count, limits):
+    if not pack_items:
+        return []
+    numbers = [f"{i}/{count}" for i, _pack in pack_items]
+    names = [pack["name"] for _i, pack in pack_items]
+    places = [str(pack.get("placement") or "?") for _i, pack in pack_items]
+    speeds = [f"{pack['speed']}/{limits['speed']}" for _i, pack in pack_items]
+    qualities = [f"{pack['quality']}/{limits['quality']}" for _i, pack in pack_items]
+    num_w = max(map(len, numbers))
+    name_w = max(map(len, names))
+    place_w = max(map(len, places))
+    speed_w = max(map(len, speeds))
+    quality_w = max(map(len, qualities))
+    rows = []
+    for (_i, pack), number, name, place, speed, quality in zip(
+        pack_items, numbers, names, places, speeds, qualities, strict=False
+    ):
+        mark = ">" if pack.get("active") else " "
+        text = (
+            f"{mark} {number:<{num_w}}  {name:<{name_w}}  {place:<{place_w}}  "
+            f"speed {speed:>{speed_w}}  quality {quality:>{quality_w}}"
+        )
+        if pack["failures"]:
+            text += tr(" · fail {failures}", failures=pack["failures"])
+        color = BAD if pack["failures"] else ACCENT if pack.get("active") else NORMAL
+        rows.append((text, color))
+    return rows
+
+
 def panels(s):
     completed: list[Any] = []
     matrix_info = s.get("matrix")
     fails = 0
+    stage_rows = []
     for row in s["completed"]:
         state = row["state"]
         if matrix_info and (matrix.SPEED.fullmatch(row["name"]) or matrix.QUALITY.fullmatch(row["name"])):
             continue
         if state == "fail":
             fails += 1
-        color = {"ok": GOOD, "skip": DIM, "cached": DIM, "fail": BAD}.get(state, ACCENT)
-        # Only the state word is colored; a past failure never paints the
-        # whole row (red fill is reserved for a dying current stage).
-        completed.append(
-            [
-                (f"{row['i']:2} ", NORMAL),
-                (f"{state:5}", color),
-                (f" {row['name']:<21} {clock(row['elapsed_s'])}", NORMAL),
-            ]
-        )
+        stage_rows.append(row)
+    if stage_rows:
+        num_w = max(len(str(row["i"])) for row in stage_rows)
+        state_w = max(len(row["state"]) for row in stage_rows)
+        name_w = min(28, max(len(row["name"]) for row in stage_rows))
+        for row in stage_rows:
+            state = row["state"]
+            color = {"ok": GOOD, "skip": DIM, "cached": DIM, "fail": BAD}.get(state, ACCENT)
+            # Only the state word is colored; a past failure never paints the
+            # whole row (red fill is reserved for a dying current stage).
+            name = ellipsize(row["name"], name_w)
+            completed.append(
+                [
+                    (f"{row['i']:>{num_w}} ", NORMAL),
+                    (f"{state:<{state_w}}", color),
+                    ("  ", NORMAL),
+                    (f"{name:<{name_w}} ", NORMAL),
+                    (clock(row["elapsed_s"]), NORMAL),
+                ]
+            )
     upcoming: list[Any] = []
+    finished_packs: list[Any] = []
+    upcoming_packs: list[Any] = []
     if matrix_info:
         packs = matrix_info["packs"]
         for i, pack in enumerate(packs, 1):
             speed, quality = pack["speed"], pack["quality"]
-            placement = " [1gpu+ram]" if pack.get("placement") == "1gpu+ram" else ""
-            label = tr(
-                "pack {i}/{count} {name}{placement} · speed {speed}/{speed_limit} · quality {quality}/{quality_limit}",
-                i=i,
-                count=len(packs),
-                name=pack["name"],
-                placement=placement,
-                speed=speed,
-                speed_limit=matrix.LIMITS["speed"],
-                quality=quality,
-                quality_limit=matrix.LIMITS["quality"],
-            )
-            if pack["failures"]:
-                label += tr(" · fail {failures}", failures=pack["failures"])
             complete = speed >= matrix.LIMITS["speed"] and quality >= matrix.LIMITS["quality"]
             if complete or s["state"] != "running":
-                completed.append((label, BAD if pack["failures"] else NORMAL))
+                finished_packs.append((i, pack))
             if s["state"] == "running" and not complete:
-                upcoming.append((label, ACCENT if pack["active"] else NORMAL))
+                upcoming_packs.append((i, pack))
+        completed.extend(_pack_table(finished_packs, len(packs), matrix.LIMITS))
+        upcoming.extend(_pack_table(upcoming_packs, len(packs), matrix.LIMITS))
     sub = s["substep"]
     if sub["next"]:
         upcoming.append(("  remaining in this stage", TITLE))
+        step_w = max(2, len(str((sub["i"] or 0) + len(sub["next"]))))
         for i, step in enumerate(sub["next"], (sub["i"] or 0) + 1):
-            upcoming.append((f"   {i:2}  {step}", NORMAL))
-    for row in s["upcoming"]:
-        upcoming.append((f"{row['i']:2} {row['name']}  ~{clock(row['estimate_s'])} {row['basis'] or ''}", TITLE))
-        for i in range(0, len(row["steps"]), 2):
-            steps = row["steps"][i : i + 2]
-            pair = " > ".join(steps)
-            if len(pair) <= 43:
-                upcoming.append((f"   {i + 1:2}  {pair}", NORMAL))
-            else:
-                upcoming.extend((f"   {i + j + 1:2}  {k}", NORMAL) for j, k in enumerate(steps))
+            upcoming.append((f"   {i:>{step_w}}  {step}", NORMAL))
+    if s["upcoming"]:
+        up_num_w = max(2, max(len(str(row["i"])) for row in s["upcoming"]))
+        up_name_w = min(28, max(len(row["name"]) for row in s["upcoming"]))
+        basis_w = max((len(row["basis"] or "") for row in s["upcoming"]), default=0)
+        for row in s["upcoming"]:
+            basis = row["basis"] or ""
+            upcoming.append(
+                (
+                    f"{row['i']:>{up_num_w}}  {ellipsize(row['name'], up_name_w):<{up_name_w}}  "
+                    f"~{clock(row['estimate_s'])}  {basis:<{basis_w}}".rstrip(),
+                    TITLE,
+                )
+            )
+            steps = row["steps"]
+            if steps:
+                step_w = max(2, len(str(len(steps))))
+                for i, step in enumerate(steps, 1):
+                    upcoming.append((f"   {i:>{step_w}}  {step}", NORMAL))
     if matrix_info and matrix_info.get("packs"):
         upcoming.append(
             (
@@ -215,25 +278,60 @@ def panels(s):
     running = s["state"] == "running"
     info: list[Any] = []
     if lv.get("pgid") is not None or lv.get("leader") is not None or lv["processes"]:
-        info.append((f"PGID {val(lv['pgid'])}   leader {val(lv['leader'])}   group {len(lv['processes'])}", TITLE))
-    second = []
-    beat_bad = False
+        leader = lv.get("leader")
+        if leader is True:
+            leader_text = "leader " + ("✓" if unicode_terminal() else "ok") + " alive"
+            leader_color = GOOD
+        elif leader is False:
+            leader_text = "leader " + ("✗" if unicode_terminal() else "lost") + " lost"
+            leader_color = BAD
+        else:
+            leader_text, leader_color = "leader unknown -", DIM
+        count = len(lv["processes"])
+        word = "proc" if count == 1 else "procs"
+        info.append(
+            [
+                (f"Process group {val(lv.get('pgid'))} · ", TITLE),
+                (leader_text, leader_color),
+                (f" · {count} {word}", BAD if running and count == 0 else TITLE),
+            ]
+        )
+    beat_bad = bool(running and beat is not None and beat > 45)
+    second: list[Any] = []
     if lv.get("heartbeat_mtime") is not None or beat is not None:
-        second.append(f"heartbeat {ago(beat)}")
-        beat_bad = bool(running and beat is not None and beat > 45)
+        second.extend(
+            [
+                ("last heartbeat ", NORMAL),
+                (compact_age(beat) + " ago", ACCENT if beat_bad else NORMAL),
+            ]
+        )
     if lv.get("checkpoint_mtime") is not None or lv.get("checkpoint_age_s") is not None:
-        second.append(f"checkpoint {ago(lv['checkpoint_age_s'])}")
+        if second:
+            second.append(("   ", NORMAL))
+        second.extend([("last checkpoint ", NORMAL), (compact_age(lv["checkpoint_age_s"]) + " ago", NORMAL)])
     if second:
-        info.append(("   ".join(second), ACCENT if beat_bad else NORMAL))
-    third = []
+        info.append(second)
+    third: list[Any] = []
     if lv.get("log_age_s") is not None:
-        third.append(f"log {ago(lv['log_age_s'])}")
+        log_age = lv["log_age_s"]
+        log_color = (
+            BAD
+            if running and log_age >= LOG_BAD_SECONDS
+            else WARN
+            if running and log_age >= LOG_WARN_SECONDS
+            else NORMAL
+        )
+        third.extend([("log idle ", NORMAL), (compact_age(log_age), log_color)])
     if lv.get("engine_mtime") is not None or lv.get("engine_age_s") is not None:
-        third.append(f"stdout {ago(lv['engine_age_s'])}")
+        if third:
+            third.append(("   ", NORMAL))
+        third.extend([("stdout idle ", NORMAL), (compact_age(lv["engine_age_s"]), NORMAL)])
     if lv.get("progress_mtime") is not None or lv.get("progress_age_s") is not None:
-        third.append(f"events {ago(lv['progress_age_s'])}")
+        if third:
+            third.append(("   ", NORMAL))
+        third.extend([("events idle ", NORMAL), (compact_age(lv["progress_age_s"]), NORMAL)])
     if third:
-        info.append(("   ".join(third), NORMAL))
+        info.append(third)
     if not s["gpu"]:
         info.append(("GPU " + s["gpu_status"], DIM))
 
@@ -261,15 +359,11 @@ def panels(s):
         packs = matrix_info["packs"]
         speed_done = sum(p["speed"] for p in packs)
         speed_total = len(packs) * matrix.LIMITS["speed"]
-        pack_prefix = tr("pack ")
-        stages = len(completed) - sum(
-            1 for item in completed if isinstance(item, tuple) and item[0].startswith(pack_prefix)
-        )
         finished_title = [
             (
                 tr(
                     "FINISHED  {stages} stages + {speed_done}/{speed_total} cells",
-                    stages=stages,
+                    stages=len(stage_rows),
                     speed_done=speed_done,
                     speed_total=speed_total,
                 ),
@@ -279,7 +373,7 @@ def panels(s):
     else:
         total = s["stage"]["n"]
         total_label = "?" if matrix_info and total is None else val(total)
-        finished_title = [(f"FINISHED  {len(s['completed'])}/{total_label}", TITLE)]
+        finished_title = [(f"FINISHED  {len(stage_rows)}/{total_label}", TITLE)]
     if fails:
         finished_title.append((f"  {fails} stages failed", ACCENT))
     return [(finished_title, completed), ("NEXT", upcoming), ("LIVENESS / GPU", info)]
@@ -376,11 +470,9 @@ def spark_str(vals):
 
 
 def dynamics_lines(s, width=200, raw_keep=6):
-    """Live dynamics block (in-memory only): tempo counters, current-stage
-    timeline, GPU/tok-s sparklines and raw log tail. Empty list when the
-    run has produced no metrics data yet."""
+    """Run dynamics: cell pace/speed/durations, stage timeline, live log
+    hints and raw tail. Empty list when the run has no metrics data yet."""
     tail = s.get("tail_rows") or []
-    sparks = s.get("sparks") or {}
     steps = s.get("stage_steps") or []
     raw_tail = s.get("raw_tail") or []
     resources = s.get("resources") or {}
@@ -389,7 +481,8 @@ def dynamics_lines(s, width=200, raw_keep=6):
     workers = {p["name"] for p in liveness.get("processes", [])}
     cpu_workers = sorted(workers & CPU_WORKERS)
     gpu_idle = bool(cards and all(g.get("util_pct") == 0 for g in cards))
-    if not (tail or cards or steps or raw_tail or resources or cpu_workers):
+    matrix_dyn = (s.get("matrix") or {}).get("dynamics") or {}
+    if not (tail or cards or steps or raw_tail or resources or cpu_workers or matrix_dyn):
         return []
     lines: list[Any] = []
     stage = s.get("stage") or {}
@@ -401,7 +494,47 @@ def dynamics_lines(s, width=200, raw_keep=6):
         status = cpu_work + " · GPU telemetry unavailable"
     else:
         status = cpu_work
-    lines.append([("DYNAMICS", TITLE), (f"  {status}", NORMAL)])
+    header_bits = []
+    if matrix_dyn.get("cells_total"):
+        done, total = matrix_dyn["cells_done"], matrix_dyn["cells_total"]
+        header_bits.append(f"cells {done}/{total}")
+        if matrix_dyn.get("cells_percent") is not None:
+            header_bits.append(f"{matrix_dyn['cells_percent']:.1f}%")
+        if matrix_dyn.get("cells_per_hour") is not None:
+            header_bits.append(f"{matrix_dyn['cells_per_hour']:.1f} cells/h")
+    if status:
+        header_bits.append(status)
+    lines.append([("DYNAMICS", TITLE), (f"  {' · '.join(header_bits)}" if header_bits else "", NORMAL)])
+    recent = matrix_dyn.get("recent") or []
+    if recent:
+        labels = [matrix.cell_label(cell.get("name") or "") for cell in recent]
+        label_w = max(len(label) for label in labels)
+        for index, (label, cell) in enumerate(zip(labels, recent, strict=False)):
+            actual = compact_age(cell.get("duration_s"))
+            expected = cell.get("expected_s")
+            if expected:
+                delta = cell.get("delta_pct")
+                delta_text = f"{delta:+.0f}%" if delta is not None else ""
+                detail = f"{actual} vs {compact_age(expected)} {delta_text}".rstrip()
+            else:
+                detail = actual
+            delta = cell.get("delta_pct")
+            color = BAD if delta is not None and delta > 50 else WARN if delta is not None and delta > 25 else NORMAL
+            lead = "recent cells " if index == 0 else "             "
+            lines.append((f"{lead}{label:<{label_w}}  {detail}", color))
+    speed_cells = matrix_dyn.get("recent_speed") or []
+    if speed_cells:
+        decodes = [cell["decode_tps"] for cell in speed_cells if cell.get("decode_tps") is not None]
+        prefills = [cell["prefill_tps"] for cell in speed_cells if cell.get("prefill_tps") is not None]
+        if decodes:
+            average = sum(decodes) / len(decodes)
+            parts = [
+                f"cell speed  decode last {len(decodes)}: {decodes[-1]:.1f} tok/s "
+                f"(avg {average:.1f}) {spark_str(decodes)}"
+            ]
+            if prefills:
+                parts.append(f"prefill {prefills[-1]:.1f} tok/s")
+            lines.append((" · ".join(parts), NORMAL))
     if resources:
 
         def percent_value(key):
@@ -472,23 +605,6 @@ def dynamics_lines(s, width=200, raw_keep=6):
             col = GOOD if st["state"] == "done" else ACCENT if st["state"] == "current" else DIM
             flow.append((label, col))
         lines.append(flow)
-    for gpu in cards:
-        idx = gpu["index"]
-        slot = sparks.get(str(idx), {})
-        util = gpu.get("util_pct")
-
-        def chart(key, slot=slot, util=util):
-            data = spark_str(slot.get(key))[-24:] if util else ""
-            return f" {data}" if data else ""
-
-        lines.append(
-            (
-                f"GPU{idx} util {val(util)}%{chart('util')} · "
-                f"VRAM {val(gpu.get('used_mib'))}/{val(gpu.get('total_mib'))} MiB{chart('vram')} · "
-                f"power {val(gpu.get('power_w'))} W{chart('power')} · temp {val(gpu.get('temp_c'))}°C",
-                DIM if util == 0 else NORMAL,
-            )
-        )
     if tail:
         dec = spark_str([r["decode_tps"] for r in tail])
         acc = spark_str([r.get("accept") for r in tail])

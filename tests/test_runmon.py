@@ -666,7 +666,7 @@ class Tests(unittest.TestCase):
             with self.subTest(width=width, height=height, page=page, notice=notice):
                 rows, _ = display.frame(s, [], page, 0, height, width, notice)
                 footer = "".join(text for _, text, _ in rows[-1])[: width - 1].rstrip()
-                self.assertIn("q quit", footer)
+                self.assertIn("? Help" if page == 3 else "q quit", footer)
                 self.assertTrue(footer.endswith(f"{width}x{height}"))
         self.assertIn("q quit", display.footer_text(0, 10, 4))
 
@@ -1440,9 +1440,11 @@ class GoldenTests(unittest.TestCase):
         with utc_timezone():
             plain = "\n".join("".join(t for t, _ in row) for row in display.history_lines(self.history_data, 200))
             wide_rows, _ = display.frame({"history": self.history_data}, [], 3, 0, 85, 223)
+            medium_rows, _ = display.frame({"history": self.history_data}, [], 3, 0, 24, 100)
             narrow_rows, _ = display.frame({"history": self.history_data}, [], 3, 0, 18, 50)
         self.check_golden("history_plain_200.txt", plain)
         self.check_golden("history_223x85.txt", render_positions(wide_rows, 223))
+        self.check_golden("history_100x24.txt", render_positions(medium_rows, 100))
         self.check_golden("history_50x18.txt", render_positions(narrow_rows, 50))
 
     def test_golden_overview_narrow_50x18(self):

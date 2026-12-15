@@ -1,11 +1,26 @@
-"""Shared color/style constants and small formatting primitives for renderers."""
+"""Shared color roles, formatting primitives and terminal helpers for renderers."""
 
+import os
+import sys
 import textwrap
 
-NORMAL, TITLE, GOOD, BAD, ACCENT, DIM, BAND, WHITE, BLUE, MODIFIER, DOWN = range(11)
-(
-    QUANT_FAMILY_Q,
-    QUANT_FAMILY_IQ,
+from infertop.render.theme import (
+    ACCENT,
+    BAD,
+    BAND,
+    BLUE,
+    BRANCH,
+    BUCKET_DIGIT,
+    BUCKET_K,
+    DIM,
+    DOWN,
+    GOOD,
+    HEADER,
+    KEY,
+    MODEL,
+    MODIFIER,
+    NO_ESTIMATE,
+    NORMAL,
     QUANT_BIT_1,
     QUANT_BIT_2,
     QUANT_BIT_3,
@@ -14,13 +29,65 @@ NORMAL, TITLE, GOOD, BAD, ACCENT, DIM, BAND, WHITE, BLUE, MODIFIER, DOWN = range
     QUANT_BIT_6,
     QUANT_BIT_8,
     QUANT_BIT_16,
+    QUANT_FAMILY_IQ,
+    QUANT_FAMILY_Q,
     QUANT_MOD1,
     QUANT_MOD2,
-    QUANT_UNDERSCORE,
     QUANT_NEUTRAL,
-) = range(11, 25)
-STYLE_COUNT = 25
-NO_ESTIMATE = "no estimate"
+    QUANT_UNDERSCORE,
+    STATUS_BAR,
+    STYLE_COUNT,
+    TITLE,
+    WARN,
+    WHITE,
+)
+
+__all__ = [
+    "ACCENT",
+    "BAD",
+    "BAND",
+    "BLUE",
+    "BRANCH",
+    "BUCKET_DIGIT",
+    "BUCKET_K",
+    "DIM",
+    "DOWN",
+    "GOOD",
+    "HEADER",
+    "KEY",
+    "MODEL",
+    "MODIFIER",
+    "NORMAL",
+    "NO_ESTIMATE",
+    "QUANT_BIT_1",
+    "QUANT_BIT_2",
+    "QUANT_BIT_3",
+    "QUANT_BIT_4",
+    "QUANT_BIT_5",
+    "QUANT_BIT_6",
+    "QUANT_BIT_8",
+    "QUANT_BIT_16",
+    "QUANT_FAMILY_IQ",
+    "QUANT_FAMILY_Q",
+    "QUANT_MOD1",
+    "QUANT_MOD2",
+    "QUANT_NEUTRAL",
+    "QUANT_UNDERSCORE",
+    "STATUS_BAR",
+    "STYLE_COUNT",
+    "TITLE",
+    "WARN",
+    "WHITE",
+    "align_cell",
+    "branch_text",
+    "ellipsize",
+    "item_text",
+    "segment_width",
+    "unicode_terminal",
+    "val",
+    "wrap_item",
+    "wrapped",
+]
 
 
 def val(x):
@@ -87,3 +154,22 @@ def ellipsize(label, width):
 def align_cell(cell, width, right=False):
     pad = (" " * max(0, width - segment_width(cell)), WHITE)
     return [pad, *cell] if right else [*cell, pad]
+
+
+def unicode_terminal():
+    """Whether UTF-8 box-drawing/tree glyphs are safe for terminal output."""
+    if os.getenv("INFERTOP_ASCII") or os.getenv("NO_UNICODE"):
+        return False
+    for name in ("LC_ALL", "LC_CTYPE", "LANG"):
+        value = os.getenv(name)
+        if value:
+            lowered = value.lower()
+            return "utf-8" in lowered or "utf8" in lowered
+    encoding = (getattr(sys.stdout, "encoding", "") or "").lower()
+    return "utf" in encoding
+
+
+def branch_text(last=False):
+    if unicode_terminal():
+        return "└─" if last else "├─"
+    return "`-" if last else "|-"

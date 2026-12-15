@@ -69,6 +69,18 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(settings.ssh_host, "bench-node")
         self.assertEqual(settings.ssh_command, "~/bin/infertop")
         self.assertEqual(settings.local_hostname, "workstation")
+        self.assertEqual(settings.theme, "catppuccin-mocha")
+        themed = self.home / "theme.toml"
+        themed.write_text('theme = "tokyo-night"\n')
+        self.assertEqual(load_settings(config_file=str(themed), env={}).theme, "tokyo-night")
+        self.assertEqual(
+            load_settings(config_file=str(themed), env={"INFERTOP_THEME": "catppuccin-mocha"}).theme,
+            "catppuccin-mocha",
+        )
+        bad_theme = self.home / "bad-theme.toml"
+        bad_theme.write_text('theme = "nope"\n')
+        with self.assertRaises(ValueError):
+            load_settings(config_file=str(bad_theme), env={})
         env = {
             "INFERTOP_ROOT": str(self.home / "env-runs"),
             "INFERTOP_DB": str(self.home / "env.db"),

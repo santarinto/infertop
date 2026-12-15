@@ -14,9 +14,14 @@ from infertop.render.common import (
     BAD,
     BAND,
     BLUE,
+    BRANCH,
+    BUCKET_DIGIT,
+    BUCKET_K,
     DIM,
     DOWN,
     GOOD,
+    HEADER,
+    MODEL,
     MODIFIER,
     NORMAL,
     QUANT_BIT_1,
@@ -36,6 +41,7 @@ from infertop.render.common import (
     TITLE,
     WHITE,
     align_cell,
+    branch_text,
     ellipsize,
     item_text,
     segment_width,
@@ -76,9 +82,9 @@ def model_segments(model):
     pos = 0
     for match in MODEL_SIZE.finditer(model):
         number, suffix = match[2], match[3]
-        segments.extend([(model[pos : match.start(2)], WHITE), (number, GOOD), (suffix, BLUE)])
+        segments.extend([(model[pos : match.start(2)], MODEL), (number, GOOD), (suffix, BLUE)])
         pos = match.end()
-    segments.append((model[pos:], MODIFIER if pos else WHITE))
+    segments.append((model[pos:], MODIFIER if pos else MODEL))
     return [(txt, color) for txt, color in segments if txt]
 
 
@@ -122,12 +128,12 @@ def model_heading_segments(model, description, width):
     name = _display_model(model)
     desc = val(description) if description else ""
     if not desc:
-        return [(name, WHITE)]
+        return [(name, MODEL)]
     sep = " · "
     room = width - len(name) - len(sep)
     if room <= 0:
-        return [(name, WHITE)]
-    return [(name, WHITE), (sep, DIM), (ellipsize(desc, room), DIM)]
+        return [(name, MODEL)]
+    return [(name, MODEL), (sep, DIM), (ellipsize(desc, room), DIM)]
 
 
 SPEED_COLUMNS = ("current", "prev", "base")
@@ -259,6 +265,25 @@ def _wrapped_rows(text, width, color=TITLE):
     return [[(t, c)] for t, c in wrapped(text, width, color)]
 
 
+def _screen_title(tab, fields, width):
+    """One TUI-style title line: app · screen · tab, then labelled state fields."""
+    segments = [
+        ("infertop", TITLE),
+        (" · ", DIM),
+        ("History", TITLE),
+        (" · ", DIM),
+        (tr(tab), ACCENT),
+    ]
+    if fields:
+        segments.append(("   ", DIM))
+        for index, (label, value) in enumerate(fields):
+            if index:
+                segments.append((" · ", DIM))
+            segments.append((tr(label) + ": ", DIM))
+            segments.append((value, ACCENT))
+    return wrap_item(segments, width)
+
+
 def _history_intro(
     history,
     width,
@@ -275,13 +300,9 @@ def _history_intro(
     title = "ADDITIONAL METRICS" if extra else "tok/s"
     sort_label = sort.replace("delta_", "Δ ").upper()
     filter_label = "BASE ONLY" if base_only else "all quants"
-    rows += _wrapped_rows(
-        tr(
-            "INFERENCE HISTORY / DETAILED / {title} / sort: {sort} / filter: {filter}",
-            title=title,
-            sort=sort_label,
-            filter=filter_label,
-        ),
+    rows += _screen_title(
+        "Detailed",
+        (("Metrics", title), ("Sort", sort_label), ("Filter", filter_label)),
         width,
     )
     rows += _wrapped_rows(
@@ -604,7 +625,7 @@ def _history_layout(
         header_rows = [
             title_segs,
             rule_segs,
-            layout_line([[(label, TITLE)] for label in header], widths, first_numeric, boundaries),
+            layout_line([[(label, HEADER)] for label in header], widths, first_numeric, boundaries),
         ]
     return dict(
         horizontal=horizontal,
@@ -824,41 +845,42 @@ def bucket_segments(bucket):
     text = val(bucket)
     match = re.fullmatch(r"(\d+)(K)", text)
     if match:
-        return [(match[1], TITLE), (match[2], DIM)]
-    return [(text, TITLE)]
+        return [(match[1], BUCKET_DIGIT), (match[2], BUCKET_K)]
+    return [(text, BUCKET_DIGIT)]
 
 
 def _main_metric(values, metric):
     value = (values or {}).get(metric)
     if value is None:
-        return "·"
+        return None
     text = f"{value:.1f}"
     if (values or {}).get("source") == "README":
         text += tr(" (README, not in summary)")
     return text
 
 
+def _summary_main_phase(main, metric):
+    entries = []
+    for name, key in (("llama.cpp", "llama"), ("nospec", "nospec"), ("dflash2", "dflash2")):
+        text = _main_metric(main.get(key) or {}, metric)
+        if text is None:
+            continue
+        if metric == "decode" and key == "dflash2":
+            nospec_decode = (main.get("nospec") or {}).get("decode")
+            dflash_decode = (main.get("dflash2") or {}).get("decode")
+            if nospec_decode and dflash_decode is not None:
+                text += tr(" (×{ratio:.2f} vs nospec)", ratio=dflash_decode / nospec_decode)
+        entries.append(f"{name} {text}")
+    return " · ".join(entries) or "·"
+
+
 def _summary_main_line(main):
-    llama = main.get("llama") or {}
-    nospec = main.get("nospec") or {}
-    dflash2 = main.get("dflash2") or {}
-    multiplier = ""
-    nospec_decode = nospec.get("decode")
-    dflash_decode = dflash2.get("decode")
-    if nospec_decode is not None and dflash_decode is not None and nospec_decode:
-        multiplier = tr(" (×{ratio:.2f} vs nospec)", ratio=dflash_decode / nospec_decode)
     return tr(
-        "Reference {quant}, {bucket}:  decode  llama.cpp {ld} │ nospec {nd} │ dflash2 {dd}{mult}"
-        "   prefill  llama.cpp {lp} │ nospec {np} │ dflash2 {dp}",
+        "Baseline {quant} · {bucket} · decode tok/s: {decode} · prefill tok/s: {prefill}",
         quant=val(main.get("quant")),
         bucket=val(main.get("bucket") or "PANEL"),
-        ld=_main_metric(llama, "decode"),
-        nd=_main_metric(nospec, "decode"),
-        dd=_main_metric(dflash2, "decode"),
-        mult=multiplier,
-        lp=_main_metric(llama, "prefill"),
-        np=_main_metric(nospec, "prefill"),
-        dp=_main_metric(dflash2, "prefill"),
+        decode=_summary_main_phase(main, "decode"),
+        prefill=_summary_main_phase(main, "prefill"),
     )
 
 
@@ -1063,7 +1085,7 @@ HELP_SECTIONS = (
             "START / NOW / Δ% = first and last other comparable run and now/start − 1; — = one run",
             "COMPARISON = decode tok/s of llama.cpp / Strata / Maya engines for the same bucket/PANEL and quant; "
             "currently only llama.cpp is filled from real history",
-            "REFERENCE = reference decode/prefill summary line for the profile quant; "
+            "BASELINE = reference decode/prefill summary line for the profile quant; "
             "PANEL = Spec-Bench panel (14 prompts, up to 128 new tokens, median over repeats, ratio-of-sums)",
             "· = no measurement; — = one comparable run / no Δ; ≈ = different quant, approximate comparison; "
             "? = unknown; mixed = mixed placement; … = running has not measured yet",
@@ -1098,15 +1120,7 @@ def help_lines(width):
 def _summary_intro(width, base_only, entities, main, ple_label, glossary=True):
     out = []
     filter_label = "BASE ONLY" if base_only else "all quants"
-    out += _wrapped_rows(
-        tr(
-            "INFERENCE HISTORY / SUMMARY / PLE: {ple} / filter: {filter}",
-            ple=ple_label,
-            filter=filter_label,
-        ),
-        width,
-    )
-    out += _wrapped_rows(tr("? — help"), width, DIM)
+    out += _screen_title("Summary", (("PLE", ple_label), ("Filter", filter_label)), width)
     if all(key in main for key in ("llama", "nospec", "dflash2")):
         out += _wrapped_rows(_summary_main_line(main), width, ACCENT)
     if not entities:
@@ -1150,11 +1164,12 @@ def _summary_vertical_rows(entity, show_ple, width, engine_index):
             segments.extend([(f"  {engine} ", DIM), ("·", DIM)])
         out.extend(wrap_item(segments, width))
         return out
-    for bucket in SUMMARY_FIXED_BUCKETS:
+    for bucket_index, bucket in enumerate(SUMMARY_FIXED_BUCKETS):
         row = entity["buckets"][bucket]
         ns_start, ns_now, ns_delta = _summary_decode_cells((row or {}).get("nospec"))
         df_start, df_now, df_delta = _summary_decode_cells((row or {}).get("dflash2"))
-        segments = [("  ", TITLE), *bucket_segments(bucket), (" ", TITLE), ("ns ", DIM)]
+        branch = branch_text(last=bucket_index == len(SUMMARY_FIXED_BUCKETS) - 1)
+        segments = [(branch, BRANCH), (" ", TITLE), *bucket_segments(bucket), (" ", TITLE), ("ns ", DIM)]
         for index, cell in enumerate((ns_start, ns_now, ns_delta)):
             if index:
                 segments.append(("/", DIM))
@@ -1214,8 +1229,10 @@ def _summary_placement_cell(placement, dim=False):
     return [(text, color)]
 
 
-def _summary_grid_row(entity, bucket, row, show_ple, engine_index, entity_placement, *, placeholder=False):
-    cells = [quant_segments(entity.get("quant"))]
+def _summary_grid_row(
+    entity, bucket, row, show_ple, engine_index, entity_placement, *, placeholder=False, quant_cell=None
+):
+    cells = [quant_cell if quant_cell is not None else quant_segments(entity.get("quant"))]
     if show_ple:
         cells.append([(entity["ple"].upper(), WHITE)])
     if placeholder:
@@ -1278,7 +1295,12 @@ def summary_lines(history, width, *, sort="decode", base_only=False, summary_ple
         entity_placement = val(entity.get("placement"))
         entity_rows = []
         if entity.get("has_data"):
-            for bucket in SUMMARY_FIXED_BUCKETS:
+            for bucket_index, bucket in enumerate(SUMMARY_FIXED_BUCKETS):
+                if bucket_index == 0:
+                    quant_cell = quant_segments(entity.get("quant"))
+                else:
+                    branch = branch_text(last=bucket_index == len(SUMMARY_FIXED_BUCKETS) - 1)
+                    quant_cell = [(branch, BRANCH)]
                 cells = _summary_grid_row(
                     entity,
                     bucket,
@@ -1286,6 +1308,7 @@ def summary_lines(history, width, *, sort="decode", base_only=False, summary_ple
                     show_ple,
                     engine_index,
                     entity_placement,
+                    quant_cell=quant_cell,
                 )
                 entity_rows.append(cells)
                 table_rows.append(cells)
@@ -1335,7 +1358,7 @@ def summary_lines(history, width, *, sort="decode", base_only=False, summary_ple
         title_segs, rule_segs = _zone_header_rows(widths, zones, {})
         out.append(title_segs)
         out.append(rule_segs)
-        out.append(layout_line([[(label, TITLE)] for label in header], widths, first_numeric, boundaries))
+        out.append(layout_line([[(label, HEADER)] for label in header], widths, first_numeric, boundaries))
         previous_model = None
         previous_recipe = None
         for entity, entity_rows in entity_groups:

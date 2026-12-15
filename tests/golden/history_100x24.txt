@@ -1,0 +1,24 @@
+infertop · History · Summary   PLE: IQ4_NL · Filter: all quants
+Baseline UD-IQ4_XS · PANEL · decode tok/s: nospec 105.6 (README, not in summary) · dflash2 138.4
+(README, not in summary) (×1.31 vs nospec) · prefill tok/s: nospec 1802.7 (README, not in summary) ·
+dflash2 1793.4 (README, not in summary)
+Qwen4-35B-A3B-Cyber · sergiogmn fine-tune on top of Qwen4-35B-A3B (LoRA/abliterated), arch qwen4_mo…
+  CYBER · sergiogmn
+CYBER-Q4_K_M · 1gpu
+├─ PANEL ns —/88.0/—  df2 ·/·/·  pre ns 900.0  pre df2 ·  acc df2 ·  llama.cpp ·  Strata ·  Maya ·
+├─ 2K ns ·/·/·  df2 ·/·/·  pre ns ·  pre df2 ·  acc df2 ·  llama.cpp ·  Strata ·  Maya ·
+├─ 4K ns ·/·/·  df2 ·/·/·  pre ns ·  pre df2 ·  acc df2 ·  llama.cpp ·  Strata ·  Maya ·
+└─ 32K ns ·/·/·  df2 ·/·/·  pre ns ·  pre df2 ·  acc df2 ·  llama.cpp ·  Strata ·  Maya ·
+
+
+
+
+
+
+
+
+
+
+
+
+? Help  v View  e PLE  b Base  p Prompt  c Changes  l Legacy  s Sort  Tab Metrics  i Details

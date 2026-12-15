@@ -20,6 +20,7 @@ sys.dont_write_bytecode = True
 from infertop import __version__, runtime  # noqa: E402
 from infertop.config import default_data_dir, load_settings  # noqa: E402
 from infertop.render import display  # noqa: E402
+from infertop.render.theme import THEME_NAMES  # noqa: E402
 from infertop.services import history  # noqa: E402
 from infertop.services.monitor import REFRESH_SECONDS, Monitor  # noqa: E402
 from infertop.sources import timeline as events  # noqa: E402
@@ -165,6 +166,7 @@ def main():
     parser.add_argument("--root", metavar="PATH", help="directory containing run folders")
     parser.add_argument("--db", "--history-db", dest="db", metavar="PATH", help="SQLite history database path")
     parser.add_argument("--lang", metavar="LANG", help="UI language (en, ru)")
+    parser.add_argument("--theme", choices=THEME_NAMES, help="TUI color theme")
     parser.add_argument("--ssh-host", metavar="HOST", help="SSH host for remote runs")
     parser.add_argument("--ssh-command", metavar="CMD", help="remote infertop command")
     parser.add_argument("--work-dir", metavar="PATH", help="allowed base directory for run scripts")
@@ -207,6 +209,7 @@ def main():
         "work_dir": Path(args.work_dir).expanduser() if args.work_dir else None,
         "profile": args.profile,
         "lang": args.lang,
+        "theme": args.theme,
         "ssh_host": args.ssh_host,
         "ssh_command": args.ssh_command,
         "storage": args.storage,

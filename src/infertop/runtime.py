@@ -2,6 +2,7 @@
 
 from infertop import i18n, profiles
 from infertop.config import Settings, load_settings, with_profile_defaults
+from infertop.render import theme
 
 _settings: Settings | None = None
 
@@ -13,6 +14,7 @@ def configure(settings: Settings) -> Settings:
     resolved = with_profile_defaults(settings, profile)
     _settings = resolved
     i18n.set_lang(resolved.lang)
+    theme.configure_theme(resolved.theme)
     return resolved
 
 
@@ -20,6 +22,7 @@ def reset():
     global _settings
     _settings = None
     i18n.set_lang("en")
+    theme.configure_theme("catppuccin-mocha")
 
 
 def settings() -> Settings:

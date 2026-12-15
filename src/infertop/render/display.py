@@ -10,44 +10,51 @@ import time
 from typing import Any
 
 from infertop.i18n import tr
-from infertop.render.common import (
-    ACCENT,
-    BAD,
-    BAND,
-    DIM,
-    GOOD,
-    NO_ESTIMATE,
-    NORMAL,
-    QUANT_BIT_1,
-    QUANT_BIT_2,
-    QUANT_BIT_3,
-    QUANT_BIT_4,
-    QUANT_BIT_5,
-    QUANT_BIT_6,
-    QUANT_BIT_8,
-    QUANT_BIT_16,
-    QUANT_FAMILY_IQ,
-    QUANT_FAMILY_Q,
-    QUANT_MOD1,
-    QUANT_MOD2,
-    QUANT_NEUTRAL,
-    QUANT_UNDERSCORE,
-    STYLE_COUNT,
-    TITLE,
-    clock,
-    ellipsize,
-    item_text,
-    val,
-    wrap_item,
-    wrapped,
-)
+from infertop.render import theme
+from infertop.render.common import ACCENT as ACCENT
+from infertop.render.common import BAD as BAD
+from infertop.render.common import BAND as BAND
 from infertop.render.common import BLUE as BLUE
+from infertop.render.common import BRANCH as BRANCH
+from infertop.render.common import BUCKET_DIGIT as BUCKET_DIGIT
+from infertop.render.common import BUCKET_K as BUCKET_K
+from infertop.render.common import DIM as DIM
 from infertop.render.common import DOWN as DOWN
+from infertop.render.common import GOOD as GOOD
+from infertop.render.common import HEADER as HEADER
+from infertop.render.common import KEY as KEY
+from infertop.render.common import MODEL as MODEL
 from infertop.render.common import MODIFIER as MODIFIER
+from infertop.render.common import NO_ESTIMATE as NO_ESTIMATE
+from infertop.render.common import NORMAL as NORMAL
+from infertop.render.common import QUANT_BIT_1 as QUANT_BIT_1
+from infertop.render.common import QUANT_BIT_2 as QUANT_BIT_2
+from infertop.render.common import QUANT_BIT_3 as QUANT_BIT_3
+from infertop.render.common import QUANT_BIT_4 as QUANT_BIT_4
+from infertop.render.common import QUANT_BIT_5 as QUANT_BIT_5
+from infertop.render.common import QUANT_BIT_6 as QUANT_BIT_6
+from infertop.render.common import QUANT_BIT_8 as QUANT_BIT_8
+from infertop.render.common import QUANT_BIT_16 as QUANT_BIT_16
+from infertop.render.common import QUANT_FAMILY_IQ as QUANT_FAMILY_IQ
+from infertop.render.common import QUANT_FAMILY_Q as QUANT_FAMILY_Q
+from infertop.render.common import QUANT_MOD1 as QUANT_MOD1
+from infertop.render.common import QUANT_MOD2 as QUANT_MOD2
+from infertop.render.common import QUANT_NEUTRAL as QUANT_NEUTRAL
+from infertop.render.common import QUANT_UNDERSCORE as QUANT_UNDERSCORE
+from infertop.render.common import STATUS_BAR as STATUS_BAR
+from infertop.render.common import STYLE_COUNT as STYLE_COUNT
+from infertop.render.common import TITLE as TITLE
+from infertop.render.common import WARN as WARN
 from infertop.render.common import WHITE as WHITE
 from infertop.render.common import ago as ago
 from infertop.render.common import align_cell as align_cell
+from infertop.render.common import clock as clock
+from infertop.render.common import ellipsize as ellipsize
+from infertop.render.common import item_text as item_text
 from infertop.render.common import segment_width as segment_width
+from infertop.render.common import val as val
+from infertop.render.common import wrap_item as wrap_item
+from infertop.render.common import wrapped as wrapped
 from infertop.render.dashboard import current_metrics as current_metrics
 from infertop.render.dashboard import dynamics_lines as dynamics_lines
 from infertop.render.dashboard import header as header
@@ -91,101 +98,12 @@ from infertop.render.history import speed_cells as speed_cells
 from infertop.render.history import speed_delta as speed_delta
 from infertop.render.history import summary_lines as summary_lines
 from infertop.render.history import table_value as table_value
-
-
-def style_fg_colors(colors_available):
-    """Map each style index to a foreground color for the terminal capability."""
-    colors = {1: 6, 2: 2, 3: 1, 4: 3, 5: 7, 6: 6, 7: 7, 8: 4, 9: 5, 10: 1}
-    if colors_available >= 256:
-        colors.update(
-            {
-                QUANT_FAMILY_Q: 213,
-                QUANT_FAMILY_IQ: 141,
-                QUANT_BIT_1: 21,
-                QUANT_BIT_2: 27,
-                QUANT_BIT_3: 39,
-                QUANT_BIT_4: 34,
-                QUANT_BIT_5: 148,
-                QUANT_BIT_6: 208,
-                QUANT_BIT_8: 196,
-                QUANT_BIT_16: 199,
-                QUANT_MOD1: 66,
-                QUANT_MOD2: 244,
-                QUANT_UNDERSCORE: 240,
-                QUANT_NEUTRAL: 252,
-            }
-        )
-    elif colors_available >= 16:
-        colors.update(
-            {
-                QUANT_FAMILY_Q: 13,
-                QUANT_FAMILY_IQ: 12,
-                QUANT_BIT_1: 4,
-                QUANT_BIT_2: 4,
-                QUANT_BIT_3: 6,
-                QUANT_BIT_4: 2,
-                QUANT_BIT_5: 3,
-                QUANT_BIT_6: 3,
-                QUANT_BIT_8: 1,
-                QUANT_BIT_16: 9,
-                QUANT_MOD1: 6,
-                QUANT_MOD2: 8,
-                QUANT_UNDERSCORE: 8,
-                QUANT_NEUTRAL: 7,
-            }
-        )
-    else:
-        colors.update(
-            {
-                QUANT_FAMILY_Q: 5,
-                QUANT_FAMILY_IQ: 4,
-                QUANT_BIT_1: 4,
-                QUANT_BIT_2: 4,
-                QUANT_BIT_3: 6,
-                QUANT_BIT_4: 2,
-                QUANT_BIT_5: 3,
-                QUANT_BIT_6: 3,
-                QUANT_BIT_8: 1,
-                QUANT_BIT_16: 1,
-                QUANT_MOD1: 6,
-                QUANT_MOD2: 7,
-                QUANT_UNDERSCORE: 7,
-                QUANT_NEUTRAL: 7,
-            }
-        )
-    return colors
+from infertop.render.theme import style_fg_colors as style_fg_colors
 
 
 def palette():
-    colors = [0] * STYLE_COUNT
-    colors[NORMAL] = 0
-    colors[TITLE] = curses.A_BOLD
-    colors[GOOD] = curses.A_BOLD
-    colors[BAD] = curses.A_REVERSE
-    colors[ACCENT] = curses.A_BOLD
-    colors[DIM] = curses.A_DIM
-    colors[BAND] = curses.A_REVERSE | curses.A_BOLD
-    colors[WHITE] = curses.A_NORMAL
-    colors[BLUE] = curses.A_BOLD
-    colors[MODIFIER] = curses.A_BOLD
-    colors[DOWN] = curses.A_BOLD
-    colors[QUANT_FAMILY_Q] = curses.A_BOLD
-    colors[QUANT_FAMILY_IQ] = curses.A_BOLD
-    for style in (
-        QUANT_BIT_1,
-        QUANT_BIT_2,
-        QUANT_BIT_3,
-        QUANT_BIT_4,
-        QUANT_BIT_5,
-        QUANT_BIT_6,
-        QUANT_BIT_8,
-        QUANT_BIT_16,
-    ):
-        colors[style] = curses.A_BOLD
-    colors[QUANT_MOD1] = curses.A_NORMAL
-    colors[QUANT_MOD2] = curses.A_NORMAL
-    colors[QUANT_UNDERSCORE] = curses.A_DIM
-    colors[QUANT_NEUTRAL] = curses.A_NORMAL
+    attrs = theme.style_attrs()
+    colors = [attrs.get(style, 0) for style in range(STYLE_COUNT)]
     if not os.getenv("NO_COLOR") and curses.has_colors():
         try:
             curses.use_default_colors()
@@ -258,6 +176,96 @@ def footer_text(
     return prefix + ("  " if prefix else "") + suffix
 
 
+def _history_status_hints():
+    return (
+        ("?", tr("Help")),
+        ("v", tr("View")),
+        ("e", tr("PLE")),
+        ("b", tr("Base")),
+        ("p", tr("Prompt")),
+        ("c", tr("Changes")),
+        ("l", tr("Legacy")),
+        ("s", tr("Sort")),
+        ("Tab", tr("Metrics")),
+        ("i", tr("Details")),
+        ("j/k", tr("Select")),
+        ("Enter", tr("Expand")),
+        ("q", tr("Quit")),
+    )
+
+
+def footer_segments(
+    page,
+    width,
+    height,
+    notice="",
+    base_only=False,
+    *,
+    summary=True,
+    prompt_min=2000,
+    changed_only=False,
+    show_legacy=False,
+    summary_ple="iq4_nl",
+    glossary=True,
+):
+    """Styled bottom status line segments; history keeps '? Help' when truncating."""
+    if page != 3:
+        text = footer_text(
+            page,
+            width,
+            height,
+            notice,
+            base_only=base_only,
+            summary=summary,
+            prompt_min=prompt_min,
+            changed_only=changed_only,
+            show_legacy=show_legacy,
+            summary_ple=summary_ple,
+            glossary=glossary,
+        )
+        return [(text[:width].ljust(width), BAD if notice else BAND)]
+    budget = max(0, width - 1)
+    if notice:
+        text = ellipsize(" " + notice, budget)
+        return [(text, BAD), (" " * max(0, budget - len(text)), STATUS_BAR)]
+    segments = []
+    used = 0
+    for index, (key, label) in enumerate(_history_status_hints()):
+        piece = ([("  ", STATUS_BAR)] if index else []) + [
+            (key, KEY),
+            (" ", STATUS_BAR),
+            (label, STATUS_BAR),
+        ]
+        size = sum(len(text) for text, _ in piece)
+        if used + size > budget:
+            break
+        segments.extend(piece)
+        used += size
+    if not segments:
+        text = "? Help"[:budget]
+        return [(text, STATUS_BAR)]
+    size_label = f"{width}x{height}"
+    if budget - used >= len(size_label) + 2:
+        segments.append((" " * (budget - used - len(size_label)), STATUS_BAR))
+        segments.append((size_label, STATUS_BAR))
+    else:
+        segments.append((" " * (budget - used), STATUS_BAR))
+    return segments
+
+
+def footer_row(page, width, height, notice="", **kwargs):
+    row = []
+    x = 0
+    for text, color in footer_segments(page, width, height, notice, **kwargs):
+        if x >= width:
+            break
+        part = text[: width - x]
+        if part:
+            row.append((x, part, color))
+            x += len(part)
+    return row
+
+
 def frame(
     s,
     tail,
@@ -290,24 +298,20 @@ def frame(
         if text and 0 <= y < height and x < width:
             rows[y].append((x, text[: width - x], color))
 
-    put(
-        height - 1,
-        0,
-        footer_text(
-            page,
-            width,
-            height,
-            notice,
-            base_only=base_only,
-            summary=summary,
-            prompt_min=prompt_min,
-            changed_only=changed_only,
-            show_legacy=show_legacy,
-            summary_ple=summary_ple,
-            glossary=glossary,
-        ).ljust(width),
-        BAD if notice else BAND,
-    )
+    for x, text, color in footer_row(
+        page,
+        width,
+        height,
+        notice,
+        base_only=base_only,
+        summary=summary,
+        prompt_min=prompt_min,
+        changed_only=changed_only,
+        show_legacy=show_legacy,
+        summary_ple=summary_ple,
+        glossary=glossary,
+    ):
+        put(height - 1, x, text, color)
     if width < 50 or height < 10:
         msg = tr("terminal too small: min 50×10, now {width}×{height}", width=width, height=height)
         if height > 1:
@@ -330,8 +334,8 @@ def frame(
 
     if page in (3, 4):
         anchors: dict[str, int] = {}
-        body = (
-            history_lines(
+        if page == 3:
+            body = history_lines(
                 s.get("history", {}),
                 width,
                 details,
@@ -348,17 +352,20 @@ def frame(
                 summary_ple=summary_ple,
                 glossary=glossary,
             )
-            if page == 3
-            else quality_lines(s.get("history", {}).get("quality", {}), width)
-        )
-        body = [[(f"[{page + 1}] {PAGE_NAMES[page]}", BAND)]] + body
-        if focus and selected in anchors:
-            line_index = anchors[selected]
-            if not scroll < line_index < scroll + height - 1:
-                scroll = max(0, line_index - 2)
-        limit = max(0, len(body) - height + 1)
-        start = min(scroll, limit)
-        view = body[:1] + body[start + 1 : start + height - 1]
+            if focus and selected in anchors:
+                line_index = anchors[selected]
+                if not scroll < line_index < scroll + height - 1:
+                    scroll = max(0, line_index - 2)
+            limit = max(0, len(body) - (height - 1))
+            start = min(scroll, limit)
+            view = body[start : start + height - 1]
+        else:
+            body = [[(f"[{page + 1}] {PAGE_NAMES[page]}", BAND)]] + quality_lines(
+                s.get("history", {}).get("quality", {}), width
+            )
+            limit = max(0, len(body) - height + 1)
+            start = min(scroll, limit)
+            view = body[:1] + body[start + 1 : start + height - 1]
         for y, row in enumerate(view):
             x = 0
             for txt, color in row:
@@ -792,25 +799,19 @@ def tui(
                     rows = [[] for _ in range(height)]
                     if height > 1:
                         rows[0] = [(0, (notice or "Connecting...")[:width], TITLE)]
-                    rows[-1] = [
-                        (
-                            0,
-                            footer_text(
-                                page,
-                                width,
-                                height,
-                                notice,
-                                base_only=base_only,
-                                summary=summary,
-                                prompt_min=prompt_min,
-                                changed_only=changed_only,
-                                show_legacy=show_legacy,
-                                summary_ple=summary_ple,
-                                glossary=glossary,
-                            ).ljust(width),
-                            BAND,
-                        )
-                    ]
+                    rows[-1] = footer_row(
+                        page,
+                        width,
+                        height,
+                        notice,
+                        base_only=base_only,
+                        summary=summary,
+                        prompt_min=prompt_min,
+                        changed_only=changed_only,
+                        show_legacy=show_legacy,
+                        summary_ple=summary_ple,
+                        glossary=glossary,
+                    )
                 rows = rows[:height]
                 rows[-1] = [(x, txt[: max(0, width - 1 - x)], color) for x, txt, color in rows[-1]]
                 try:

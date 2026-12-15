@@ -1,6 +1,7 @@
 import csv
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -17,7 +18,7 @@ from infertop.locales.ru import CATALOG as RU_CATALOG
 from infertop.parsers import quantfilter, quantmeta
 from infertop.profiles import q4sm as q4sm_profile
 from infertop.profiles import q4sm_legacy as legacy_bench
-from infertop.render import display
+from infertop.render import display, theme
 from infertop.services import history
 from infertop.sources import history_parse
 from infertop.sources import timeline as events
@@ -40,6 +41,23 @@ def cli_env(env=None):
     result["PYTHONPATH"] = path
     result.setdefault("INFERTOP_PROFILE", "q4sm")
     return result
+
+
+def theme_style(role):
+    return theme.ROLE_STYLES[role]
+
+
+def summary_line(lines, quant, bucket):
+    """Return the rendered summary row for one bucket in a quant's tree group."""
+    start = next(
+        index
+        for index, line in enumerate(lines)
+        if re.match(rf"{re.escape(quant)}\s", line) and "│" in line
+    )
+    for line in lines[start : start + 5]:
+        if re.search(rf"(?<!\S){re.escape(bucket)}(?!\S)", line):
+            return line
+    raise AssertionError(f"{quant} / {bucket} not found")
 
 
 class HistoryTests(unittest.TestCase):
@@ -793,9 +811,9 @@ Ready! max_seq=8192 (BF16 KV)
                 lines = display.history_lines(data, width, sort=sort, summary=False)
                 self.assertTrue(any("Δ BASE ▼" in txt for line in lines for txt, _ in line))
                 if width == 160:
-                    headings = next(line for line in lines if ("PROMPT SIZE", display.TITLE) in line)
+                    headings = next(line for line in lines if ("PROMPT SIZE", display.HEADER) in line)
                     delta_headers = [
-                        txt for txt, color in headings if color == display.TITLE and txt.startswith("Δ BASE")
+                        txt for txt, color in headings if color == display.HEADER and txt.startswith("Δ BASE")
                     ]
                     self.assertEqual(delta_headers[expected_index], "Δ BASE ▼")
                     self.assertEqual(delta_headers[1 - expected_index], "Δ BASE")
@@ -862,7 +880,7 @@ Ready! max_seq=8192 (BF16 KV)
         data = history.snapshot(self.root, self.db, "q4sm47-ab", filters={"kind": "gate"})
         (row,) = data["rows"]
         frame, _ = display.frame({"history": data}, [], 3, 0, 20, 50)
-        self.assertIn("Tab  i  s", frame[-1][0][1])
+        self.assertIn("? Help", "".join(text for _, text, _ in frame[-1]))
         label = display.history_label(row)
         for width in (50, 120):
             table = display.history_lines(data, width, summary=False, show_legacy=True)
@@ -1441,7 +1459,7 @@ Ready! max_seq=8192 (BF16 KV)
         base = history.snapshot(self.root, self.db, view="project")
         filtered_lines = display.history_lines(base, 223, base_only=True, summary=False)
         filtered = "\n".join("".join(t for t, _ in row) for row in filtered_lines)
-        self.assertIn("filter: BASE ONLY", filtered)
+        self.assertIn("Filter: BASE ONLY", filtered)
         self.assertIn("BASE QUANTS = generic quants", filtered)
         self.assertIn("base-run", filtered)
         self.assertIn("gsq-run", filtered)
@@ -1515,10 +1533,10 @@ Ready! max_seq=8192 (BF16 KV)
         self.assertGreaterEqual(len(paints), 2)
         first = render(paints[0], 223)
         second = render(paints[-1], 223)
-        self.assertIn("filter: all quants", first)
-        self.assertIn("b base quants: OFF", first)
-        self.assertIn("filter: BASE ONLY", second)
-        self.assertIn("b base quants: ON", second)
+        self.assertIn("Filter: all quants", first)
+        self.assertIn("? Help", first)
+        self.assertIn("b Base", first)
+        self.assertIn("Filter: BASE ONLY", second)
         self.assertNotIn("CYBER-Q4KM", second)
         self.assertIn("IQ4_XS", second)
 
@@ -1549,9 +1567,9 @@ Ready! max_seq=8192 (BF16 KV)
             text=True,
             timeout=5,
         )
-        self.assertIn("SUMMARY", summary_out)
+        self.assertIn("infertop · History · Summary", summary_out)
         self.assertIn("PLE: IQ4_NL", summary_out)
-        self.assertIn("? — help", summary_out)
+        self.assertNotIn("? — help", summary_out)
         self.assertNotIn("GLOSSARY:", summary_out)
         self.assertNotIn("RECIPE/AUTHOR", summary_out)
         self.assertTrue(all(len(line) <= 200 for line in summary_out.splitlines()))
@@ -1562,7 +1580,7 @@ Ready! max_seq=8192 (BF16 KV)
             timeout=5,
         )
         self.assertNotIn("GLOSSARY:", no_glossary)
-        self.assertIn("? — help", no_glossary)
+        self.assertNotIn("? — help", no_glossary)
         help_legend = subprocess.check_output(
             [*cli_cmd("--history", "--plain", "--help-legend", "--width", "200", "--local")],
             env=env,
@@ -1594,7 +1612,7 @@ Ready! max_seq=8192 (BF16 KV)
             text=True,
             timeout=5,
         )
-        self.assertIn("DETAILED", detailed_out)
+        self.assertIn("infertop · History · Detailed", detailed_out)
         self.assertIn("prompt≥2000", detailed_out)
         base = subprocess.check_output(
             [*cli_cmd("--history", "--plain", "--detailed", "--base-only", "--width", "200", "--local")],
@@ -1602,7 +1620,7 @@ Ready! max_seq=8192 (BF16 KV)
             text=True,
             timeout=5,
         )
-        self.assertIn("filter: BASE ONLY", base)
+        self.assertIn("Filter: BASE ONLY", base)
         self.assertIn("plain-run", base)
 
 
@@ -1656,11 +1674,11 @@ Ready! max_seq=8192 (BF16 KV)
 
         ple_frames = run_tui([ord("e"), ord("q")])
         self.assertIn("PLE: BF16", ple_frames[-1])
-        self.assertIn("e PLE: BF16", ple_frames[-1])
+        self.assertIn("e PLE", ple_frames[-1])
         base_frames = run_tui([ord("q")])
         self.assertNotIn("GLOSSARY:", base_frames[0])
-        self.assertIn("? — help", base_frames[0])
-        self.assertNotIn("g glossary:", base_frames[-1])
+        self.assertIn("? Help", base_frames[0])
+        self.assertNotIn("? — help", base_frames[0])
         help_frames = run_tui([ord("?"), ord("q"), ord("q")], width=223)
         self.assertIn("INFERTOP   HELP", help_frames[1])
         self.assertIn("QUANT NOTATION", help_frames[1])
@@ -1673,15 +1691,15 @@ Ready! max_seq=8192 (BF16 KV)
         self.assertNotIn("INFERTOP   HELP", h_frames[-1])
 
         frames = run_tui([ord("v"), ord("p"), ord("c"), ord("l"), ord("q")])
-        self.assertIn("SUMMARY", frames[0])
-        self.assertIn("DETAILED", frames[-1])
+        self.assertIn("infertop · History · Summary", frames[0])
+        self.assertIn("infertop · History · Detailed", frames[-1])
         self.assertIn("prompt≥4096", frames[-1])
         self.assertIn("changes: only", frames[-1])
         self.assertIn("legacy/incompatible: shown", frames[-1])
-        self.assertIn("v summary", frames[-1])
-        self.assertIn("p prompt≥4096", frames[-1])
-        self.assertIn("c changes: ON", frames[-1])
-        self.assertIn("l legacy: ON", frames[-1])
+        self.assertIn("v View", frames[-1])
+        self.assertIn("p Prompt", frames[-1])
+        self.assertIn("c Changes", frames[-1])
+        self.assertIn("l Legacy", frames[-1])
 
         frames = run_tui([ord("v"), 10, ord("q")], width=200)
         self.assertIn("×2", frames[1])
@@ -1712,7 +1730,7 @@ Ready! max_seq=8192 (BF16 KV)
             )
 
         default = render()
-        self.assertIn("DETAILED", default)
+        self.assertIn("infertop · History · Detailed", default)
         self.assertIn("FILTERS: prompt≥2000 · changes: all · legacy/incompatible: hidden · repeats: collapsed", default)
         self.assertIn("nospec / mid-b", default)
         self.assertIn("nospec / long", default)
@@ -1781,7 +1799,8 @@ Ready! max_seq=8192 (BF16 KV)
                 Settings(profile="q4sm", root=self.root, db=self.db, work_dir=self.home / "work", lang="en")
             )
         self.assertEqual(i18n.get_lang(), "en")
-        self.assertIn(RU_CATALOG["? — help"], text)
+        self.assertIn(RU_CATALOG["Summary"], text)
+        self.assertIn("PLE: IQ4_NL", text)
         self.assertNotIn("GLOSSARY:", text)
 
     def test_summary_model_inline_description_color_and_truncation(self):
@@ -1802,7 +1821,7 @@ Ready! max_seq=8192 (BF16 KV)
         self.assertIn("arch qwen4_moe/qwen4exp", flat_model)
         name_segment = next(seg for seg in model_row if seg[0] == "Qwen4-35B-A3B-Cyber")
         desc_segment = next(seg for seg in model_row if "sergiogmn" in seg[0])
-        self.assertEqual(name_segment[1], display.WHITE)
+        self.assertEqual(name_segment[1], display.MODEL)
         self.assertEqual(desc_segment[1], display.DIM)
         self.assertNotEqual(name_segment[1], desc_segment[1])
         self.assertFalse(
@@ -1820,7 +1839,8 @@ Ready! max_seq=8192 (BF16 KV)
         narrow_model = next(line for line in narrow_lines if line.startswith("Qwen4-35B-A3B-Cyber · "))
         self.assertTrue(narrow_model.startswith("Qwen4-35B-A3B-Cyber"))
         self.assertIn("…", narrow_model)
-        self.assertTrue(any(line == "? — help" for line in narrow_lines))
+        self.assertNotIn("? — help", narrow_lines)
+        self.assertTrue(any("├─" in line or "└─" in line for line in narrow_lines))
 
     def test_summary_no_data_row_aligned_grid_and_no_author_column(self):
         path = self.run_at("data-run", 1, [("1", 1800, 100, "ok")], ple="iq4_nl", prompt_len=2048)
@@ -1850,9 +1870,7 @@ Ready! max_seq=8192 (BF16 KV)
         self.assertNotIn("UD/Unsloth", text)
         self.assertNotIn("base/Unsloth", text)
         self.assertNotIn("no real measurements", text)
-        data_line = next(
-            line for line in lines if line.strip().startswith("UD-IQ4_XS") and "2K" in line
-        )
+        data_line = summary_line(lines, "UD-IQ4_XS", "2K")
         placeholder_line = next(line for line in lines if line.strip().startswith("BASE-Q6"))
         self.assertIn("1gpu+ram", placeholder_line)
         self.assertIn("·", placeholder_line)
@@ -1983,9 +2001,11 @@ Ready! max_seq=8192 (BF16 KV)
         self.assertTrue(all(0 <= colors[display.QUANT_BIT_8] < 8 for colors in (fg8,)))
         self.assertTrue(all(0 <= value < 16 for value in fg16.values()))
         self.assertTrue(all(0 <= value < 8 for value in fg8.values()))
-        self.assertEqual(fg256[display.QUANT_BIT_2], 27)
-        self.assertEqual(fg256[display.QUANT_BIT_8], 196)
+        self.assertEqual(fg256[display.QUANT_BIT_2], 111)
+        self.assertEqual(fg256[display.QUANT_BIT_8], 216)
         self.assertGreater(fg256[display.QUANT_FAMILY_Q], 15)
+        self.assertEqual(theme_style("bucket_digits"), display.BUCKET_DIGIT)
+        self.assertEqual(theme_style("branch"), display.BRANCH)
 
         recorded = {}
         with (
@@ -2002,10 +2022,10 @@ Ready! max_seq=8192 (BF16 KV)
         ):
             os.environ.pop("NO_COLOR", None)
             palette = display.palette()
-        self.assertEqual(recorded[display.QUANT_BIT_2], 27)
-        self.assertEqual(recorded[display.QUANT_BIT_8], 196)
+        self.assertEqual(recorded[display.QUANT_BIT_2], 111)
+        self.assertEqual(recorded[display.QUANT_BIT_8], 216)
         self.assertEqual(recorded[display.QUANT_UNDERSCORE], 240)
-        self.assertEqual(len(palette), 25)
+        self.assertEqual(len(palette), display.STYLE_COUNT)
 
         self.assertEqual(
             display.quant_segments("Q4_K_M"),
@@ -2022,8 +2042,8 @@ Ready! max_seq=8192 (BF16 KV)
         self.assertEqual(iq_parts[0], ("IQ", display.QUANT_FAMILY_IQ))
         self.assertEqual(iq_parts[1], ("4", display.QUANT_BIT_4))
         self.assertNotEqual(iq_parts[0][1], display.quant_segments("Q4")[0][1])
-        self.assertEqual(display.bucket_segments("32K"), [("32", display.TITLE), ("K", display.DIM)])
-        self.assertEqual(display.bucket_segments("PANEL"), [("PANEL", display.TITLE)])
+        self.assertEqual(display.bucket_segments("32K"), [("32", display.BUCKET_DIGIT), ("K", display.BUCKET_K)])
+        self.assertEqual(display.bucket_segments("PANEL"), [("PANEL", display.BUCKET_DIGIT)])
 
         path = self.run_at("seg-run", 1, [("1", 1800, 100, "ok")], ple="iq4_nl", prompt_len=2048)
         manifest = json.loads((path / "runmon-protocol.json").read_text())
@@ -2044,18 +2064,24 @@ Ready! max_seq=8192 (BF16 KV)
         bucket_row = next(
             row
             for row in rows
-            if "".join(t for t, _ in row).strip().startswith("UD-IQ4_XS")
-            and "32K" in "".join(t for t, _ in row)
+            if "".join(t for t, _ in row).strip().startswith("└─") and "32K" in "".join(t for t, _ in row)
         )
-        self.assertIn(("32", display.TITLE), bucket_row)
-        self.assertIn(("K", display.DIM), bucket_row)
+        self.assertIn(("32", display.BUCKET_DIGIT), bucket_row)
+        self.assertIn(("K", display.BUCKET_K), bucket_row)
+        self.assertIn(("└─", display.BRANCH), bucket_row)
         panel_row = next(
             row
             for row in rows
             if "".join(t for t, _ in row).strip().startswith("UD-IQ4_XS")
             and "PANEL" in "".join(t for t, _ in row)
         )
-        self.assertIn(("PANEL", display.TITLE), panel_row)
+        self.assertIn(("PANEL", display.BUCKET_DIGIT), panel_row)
+        branch_row = next(
+            row
+            for row in rows
+            if "".join(t for t, _ in row).strip().startswith("├─") and "2K" in "".join(t for t, _ in row)
+        )
+        self.assertIn(("├─", display.BRANCH), branch_row)
 
         env = cli_env(dict(os.environ, HOME=str(self.home)))
         command = [*cli_cmd("--history", "--plain", "--width", "200", "--local")]
@@ -2193,9 +2219,9 @@ Ready! max_seq=8192 (BF16 KV)
         text = "\n".join(
             "".join(t for t, _ in row) for row in display.history_lines(data, 223, summary_ple="iq4_nl")
         )
-        self.assertIn("? — help", text)
+        self.assertTrue(text.startswith("infertop · History · Summary   PLE: IQ4_NL · Filter: all quants"))
+        self.assertNotIn("? — help", text)
         self.assertNotIn("GLOSSARY:", text)
-        self.assertEqual(text.splitlines()[1], "? — help")
         hidden = "\n".join(
             "".join(t for t, _ in row)
             for row in display.history_lines(data, 223, summary_ple="iq4_nl", glossary=False)
@@ -2224,7 +2250,7 @@ Ready! max_seq=8192 (BF16 KV)
             "BUCKET = PANEL",
             "START / NOW / Δ%",
             "llama.cpp / Strata / Maya",
-            "REFERENCE = reference decode/prefill summary line for the profile quant",
+            "BASELINE = reference decode/prefill summary line for the profile quant",
             "PANEL = Spec-Bench panel (14 prompts, up to 128 new tokens, median over repeats, ratio-of-sums)",
             "≈ = different quant, approximate comparison",
             "? / h — help",
@@ -2236,7 +2262,7 @@ Ready! max_seq=8192 (BF16 KV)
         fixture_text = "\n".join(
             "".join(t for t, _ in row) for row in display.history_lines(matrix, 223, summary_ple="all")
         )
-        self.assertIn("? — help", fixture_text)
+        self.assertNotIn("? — help", fixture_text)
         self.assertNotIn("GLOSSARY:", fixture_text)
 
     def test_summary_model_grouping_and_recipe_column(self):
@@ -2304,7 +2330,7 @@ Ready! max_seq=8192 (BF16 KV)
         self.assertIn("PLE: IQ4_NL", default_text)
         self.assertIn("Qwen4-35B-A3B", default_text)
         self.assertNotIn("GLOSSARY:", default_text)
-        self.assertIn("? — help", default_text)
+        self.assertNotIn("? — help", default_text)
         self.assertIn("START", default_text)
         self.assertIn("NOW", default_text)
         help_text = "\n".join("".join(t for t, _ in row) for row in display.help_lines(223))
@@ -2346,12 +2372,12 @@ Ready! max_seq=8192 (BF16 KV)
             "".join(t for t, _ in row) for row in display.history_lines(data, 223, summary_ple="all")
         )
         self.assertIn("PLE: ALL", all_text)
-        self.assertNotIn("Reference ", all_text)
-        self.assertFalse(any(line.startswith("Reference ") for line in all_text.splitlines()))
+        self.assertNotIn("Baseline ", all_text)
+        self.assertFalse(any(line.startswith("Baseline ") for line in all_text.splitlines()))
         iq4_text = "\n".join(
             "".join(t for t, _ in row) for row in display.history_lines(data, 223, summary_ple="iq4_nl")
         )
-        self.assertIn("Reference UD-IQ4_XS, 2K:", iq4_text)
+        self.assertIn("Baseline UD-IQ4_XS · 2K · decode tok/s:", iq4_text)
 
     def test_summary_fixed_buckets_single_run_placement_and_prompt_split(self):
         self.run_at("old2k-unknown", 1, [("1", 200, 100, "ok")], ple="iq4_nl", prompt_len=2048)
@@ -2374,21 +2400,15 @@ Ready! max_seq=8192 (BF16 KV)
         lines = text.splitlines()
         for bucket in ("PANEL", "2K", "4K", "32K"):
             self.assertTrue(any(bucket in line for line in lines), bucket)
-        mixed_line = next(line for line in lines if "IQ4_XS" in line and "2K" in line and "mixed" in line)
+        mixed_line = next(line for line in lines if "2K" in line and "mixed" in line)
         self.assertNotIn("%", mixed_line)
-        ram_line = next(line for line in lines if "IQ4_XS" in line and "1gpu+ram" in line and "2K" in line)
+        ram_line = next(line for line in lines if "1gpu+ram" in line and "2K" in line)
         self.assertIn("50.0", ram_line)
         self.assertNotIn("%", ram_line)
-        line4k = next(
-            line for line in lines if "IQ4_XS" in line and "1gpu " in line and " 4K " in line
-        )
-        self.assertIn("140.0", line4k)
+        line4k = next(line for line in lines if "4K" in line and "140.0" in line)
         self.assertNotIn("%", line4k)
-        line32k = next(
-            line for line in lines if "IQ4_XS" in line and "1gpu " in line and " 32K " in line
-        )
-        self.assertIn("10.0", line32k)
-        q5_line = next(line for line in lines if "UD-Q5_K_XL" in line and "2K" in line)
+        line32k = next(line for line in lines if "32K" in line and "10.0" in line)
+        q5_line = summary_line(lines, "UD-Q5_K_XL", "2K")
         self.assertIn("?", q5_line)
         self.assertIn("30.0", q5_line)
         self.assertNotIn("1gpu", q5_line)
@@ -2500,7 +2520,7 @@ Ready! max_seq=8192 (BF16 KV)
         default_text = "\n".join(
             "".join(t for t, _ in row) for row in display.history_lines(data, 223, summary_ple="iq4_nl")
         )
-        iq4_line = next(line for line in default_text.splitlines() if "IQ4_XS" in line and "2K" in line)
+        iq4_line = summary_line(default_text.splitlines(), "IQ4_XS", "2K")
         self.assertIn("100.0", iq4_line)
         self.assertIn("120.0", iq4_line)
         self.assertIn("+20.0%", iq4_line)
@@ -2741,15 +2761,12 @@ Ready! max_seq=8192 (BF16 KV)
             for line in display.history_lines({"summary": both}, 223, summary_ple="iq4_nl")
         )
         self.assertNotIn("acc ns", summary_text)
-        self.assertIn("Reference UD-IQ4_XS, PANEL:", summary_text)
+        self.assertIn("Baseline UD-IQ4_XS · PANEL · decode tok/s:", summary_text)
         self.assertIn(
-            "decode  llama.cpp · │ nospec 111.0 │ dflash2 164.0 (×1.48 vs nospec)",
+            "decode tok/s: nospec 111.0 · dflash2 164.0 (×1.48 vs nospec)",
             summary_text,
         )
-        self.assertIn(
-            "prefill  llama.cpp · │ nospec 1655.8 │ dflash2 1642.0",
-            summary_text,
-        )
+        self.assertIn("prefill tok/s: nospec 1655.8 · dflash2 1642.0", summary_text)
         self.assertEqual(
             (both["main"]["nospec"]["prefill"], both["main"]["nospec"]["decode"]),
             (1655.8, 111.0),
@@ -2770,7 +2787,8 @@ Ready! max_seq=8192 (BF16 KV)
             "".join(t for t, _ in line)
             for line in display.history_lines({"summary": only_nospec}, 223, summary_ple="iq4_nl")
         )
-        self.assertIn("dflash2 ·", text)
+        baseline = next(line for line in text.splitlines() if line.startswith("Baseline"))
+        self.assertNotIn("dflash2", baseline)
         self.assertNotIn("dflash2 1655.8", text)
         self.assertNotIn("×", text)
 
@@ -2782,7 +2800,7 @@ Ready! max_seq=8192 (BF16 KV)
             "".join(t for t, _ in line)
             for line in display.history_lines({"summary": only_dflash2}, 223, summary_ple="iq4_nl")
         )
-        self.assertIn("decode  llama.cpp · │ nospec · │ dflash2 164.0", dflash_text)
+        self.assertIn("decode tok/s: dflash2 164.0", dflash_text)
         self.assertNotIn("×", dflash_text)
 
     def test_summary_excludes_synthetic_control_cells(self):
@@ -2872,10 +2890,15 @@ Ready! max_seq=8192 (BF16 KV)
         rendered = "\n".join(
             "".join(t for t, _ in row) for row in display.history_lines(data, 223, summary_ple="iq4_nl")
         )
-        real_lines = [
-            line for line in rendered.splitlines() if line.strip().startswith("UD-IQ4_XS") and "│" in line
-        ]
+        rendered_lines = rendered.splitlines()
+        start = next(
+            index for index, line in enumerate(rendered_lines) if line.strip().startswith("UD-IQ4_XS")
+        )
+        real_lines = rendered_lines[start : start + 4]
         self.assertEqual(len(real_lines), 4)
+        self.assertTrue(all("│" in line for line in real_lines))
+        self.assertTrue(real_lines[1].strip().startswith("├─"))
+        self.assertTrue(real_lines[3].strip().startswith("└─"))
         self.assertTrue(all(bucket in " ".join(real_lines) for bucket in ("PANEL", "2K", "4K", "32K")))
 
     def test_summary_engine_columns_and_main_source_tags(self):
@@ -2956,18 +2979,18 @@ Ready! max_seq=8192 (BF16 KV)
         self.assertIn("Maya", text)
         help_text = "\n".join("".join(t for t, _ in row) for row in display.help_lines(223))
         self.assertIn("≈ = different quant, approximate comparison", help_text)
-        row2k = next(line for line in lines if "UD-IQ4_XS" in line and " 2K " in line)
+        row2k = summary_line(lines, "UD-IQ4_XS", "2K")
         self.assertIn("73.0", row2k)
         self.assertNotIn("999", row2k)
         self.assertGreaterEqual(row2k.count("·"), 1)
-        row4k = next(line for line in lines if "UD-IQ4_XS" in line and " 4K " in line)
+        row4k = summary_line(lines, "UD-IQ4_XS", "4K")
         self.assertIn("71.0", row4k)
-        row32k = next(line for line in lines if "UD-IQ4_XS" in line and " 32K " in line)
+        row32k = summary_line(lines, "UD-IQ4_XS", "32K")
         self.assertIn("≈68.0", row32k)
-        # Main row: self-descriptive reference line with history values.
-        main_line = next(line for line in lines if line.startswith("Reference UD-IQ4_XS, 2K:"))
-        self.assertIn("decode  llama.cpp 73.0 │ nospec 100.0 │ dflash2 ·", main_line)
-        self.assertIn("prefill  llama.cpp 2205.0 │ nospec 1800.0 │ dflash2 ·", main_line)
+        # Main row: self-descriptive baseline line with history values.
+        main_line = next(line for line in lines if line.startswith("Baseline UD-IQ4_XS · 2K ·"))
+        self.assertIn("decode tok/s: llama.cpp 73.0 · nospec 100.0", main_line)
+        self.assertIn("prefill tok/s: llama.cpp 2205.0 · nospec 1800.0", main_line)
         self.assertNotIn("(README, not in summary)", main_line)
         self.assertNotIn("×", main_line)
         self.assertEqual(data["summary"]["main"]["nospec"]["source"], "history")
@@ -3007,12 +3030,13 @@ Ready! max_seq=8192 (BF16 KV)
         ll_rows = [
             "".join(t for t, _ in row) for row in display.history_lines(ll_only, 223, summary_ple="iq4_nl")
         ]
-        start = next(i for i, line in enumerate(ll_rows) if line.startswith("Reference UD-IQ4_XS, PANEL:"))
-        line = " ".join(" ".join(ll_rows[start : start + 3]).split())
-        self.assertIn("decode llama.cpp · │ nospec 105.6 (README, not in summary)", line)
+        start = next(i for i, line in enumerate(ll_rows) if line.startswith("Baseline UD-IQ4_XS · PANEL ·"))
+        line = " ".join(" ".join(ll_rows[start : start + 4]).split())
+        self.assertIn("decode tok/s: nospec 105.6 (README, not in summary)", line)
         self.assertIn("dflash2 138.4 (README, not in summary)", line)
-        self.assertIn("prefill llama.cpp · │ nospec 1802.7 (README, not in summary)", line)
+        self.assertIn("prefill tok/s: nospec 1802.7 (README, not in summary)", line)
         self.assertIn("dflash2 1793.4 (README, not in summary)", line)
+        self.assertNotIn("llama.cpp", line)
         self.assertNotIn("2210.0", line)
         self.assertNotIn("72.0", line)
 
@@ -3067,9 +3091,10 @@ Ready! max_seq=8192 (BF16 KV)
             "".join(t for t, _ in line)
             for line in display.history_lines({"summary": summary}, 223, summary_ple="iq4_nl")
         )
-        main_line = next(line for line in text.splitlines() if line.startswith("Reference UD-IQ4_XS, 2K:"))
-        self.assertIn("decode  llama.cpp · │ nospec 100.0 │ dflash2 ·", main_line)
-        self.assertIn("prefill  llama.cpp · │ nospec 1800.0 │ dflash2 ·", main_line)
+        main_line = next(line for line in text.splitlines() if line.startswith("Baseline UD-IQ4_XS · 2K ·"))
+        self.assertIn("decode tok/s: nospec 100.0", main_line)
+        self.assertIn("prefill tok/s: nospec 1800.0", main_line)
+        self.assertNotIn("llama.cpp", main_line)
         self.assertNotIn("2213.3", text)
         self.assertNotIn("50.0", main_line)
         self.assertNotIn("60.0", main_line)
@@ -3120,7 +3145,7 @@ Ready! max_seq=8192 (BF16 KV)
         text = "\n".join(
             "".join(t for t, _ in row) for row in display.history_lines(data, 223, summary_ple="iq4_nl")
         )
-        row2k = next(line for line in text.splitlines() if "UD-IQ4_XS" in line and " 2K " in line)
+        row2k = summary_line(text.splitlines(), "UD-IQ4_XS", "2K")
         self.assertIn("≈70.0", row2k)
         help_text = "\n".join("".join(t for t, _ in row) for row in display.help_lines(223))
         self.assertIn("≈ = different quant, approximate comparison", help_text)
@@ -3160,6 +3185,114 @@ Ready! max_seq=8192 (BF16 KV)
         self.assertEqual({row["quant"] for row in matrix["summary"]["rows"]}, {"cyber-q4km"})
         self.assertEqual({entity["quant"] for entity in matrix["summary"]["grid"]}, {"cyber-q4km"})
         self.assertFalse(matrix["summary"]["synthetic_included"])
+
+
+class HistoryPolishTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.home = Path(directory.name)
+        self.root = self.home / "work/q4sm/bg"
+        shutil.copytree(HERE / "fixtures", self.root)
+        self.db = self.root.parent / "runmon.db"
+        self.addCleanup(runtime.reset)
+        runtime.configure(
+            Settings(profile="q4sm", root=self.root, db=self.db, work_dir=self.home / "work", lang="en")
+        )
+
+    def run_at(self, name, second, speeds, **changes):
+        path = self.root / name
+        path.mkdir()
+        meta = dict(start_ts=f"2026-12-15T00:00:{second:02d}+00:00", status="done")
+        (path / "meta.json").write_text(json.dumps(meta))
+        p = dict(
+            kv="int8",
+            max_seq=4096,
+            embed_uva=False,
+            mode="nospec",
+            prompt_source="real",
+            prompt_len=2048,
+            binary_sha="a" * 64,
+            commit="b" * 40,
+            max_new=32,
+            ple="iq4_nl",
+            execution="graphed",
+            flags={"seed": 1},
+            temp=0,
+        )
+        p.update(changes)
+        (path / "runmon-protocol.json").write_text(
+            json.dumps(dict(kind="bench", model="Qwen4-35B-A3B", quant="UD-IQ4_XS", protocol=p))
+        )
+        with (path / "results.tsv").open("w") as stream:
+            writer = csv.writer(stream, delimiter="\t")
+            writer.writerow(("repeat", "prefill_tps", "decode_tps", "status"))
+            for repeat, prefill, decode, status in speeds:
+                writer.writerow((repeat, prefill, decode, status))
+        return path
+
+    def test_tree_branches_utf_and_ascii_fallback(self):
+        self.run_at("tree-run", 1, [("1", 1800, 100, "ok")])
+        history.ingest(self.root, self.db)
+        data = history.snapshot(self.root, self.db, view="project")
+        lines = ["".join(text for text, _ in row) for row in display.history_lines(data, 223, summary_ple="iq4_nl")]
+        start = next(index for index, line in enumerate(lines) if line.startswith("UD-IQ4_XS"))
+        self.assertEqual(lines[start + 1].strip()[0], "├")
+        self.assertEqual(lines[start + 3].strip()[0], "└")
+        self.assertEqual(sum(line.startswith("UD-IQ4_XS") for line in lines), 1)
+        with patch.dict(os.environ, {"INFERTOP_ASCII": "1"}):
+            ascii_lines = [
+                "".join(text for text, _ in row)
+                for row in display.history_lines(data, 223, summary_ple="iq4_nl")
+            ]
+        start = next(index for index, line in enumerate(ascii_lines) if line.startswith("UD-IQ4_XS"))
+        self.assertTrue(ascii_lines[start + 1].startswith("|-"))
+        self.assertTrue(ascii_lines[start + 3].startswith("`-"))
+        self.assertFalse(any("├─" in line or "└─" in line for line in ascii_lines))
+
+    def test_status_bar_keys_highlighted_and_truncated_keeps_help(self):
+        self.run_at("status-run", 1, [("1", 1800, 100, "ok")])
+        history.ingest(self.root, self.db)
+        data = history.snapshot(self.root, self.db, view="project")
+        wide_rows, _ = display.frame({"history": data}, [], 3, 0, 24, 223)
+        wide_footer = wide_rows[-1]
+        wide_text = "".join(text for _, text, _ in wide_footer)
+        for hint in ("? Help", "v View", "e PLE", "b Base", "q Quit", "Tab Metrics"):
+            self.assertIn(hint, wide_text)
+        self.assertTrue(any(text == "?" and color == display.KEY for _, text, color in wide_footer))
+        self.assertTrue(any(color == display.STATUS_BAR for _, _, color in wide_footer))
+        narrow_rows, _ = display.frame({"history": data}, [], 3, 0, 24, 50)
+        narrow_text = "".join(text for _, text, _ in narrow_rows[-1])[:49].rstrip()
+        self.assertIn("? Help", narrow_text)
+        self.assertNotIn("q Quit", narrow_text)
+        self.assertNotIn("Tab Metrics", narrow_text)
+        self.assertLessEqual(max(len("".join(text for _, text, _ in row)) for row in narrow_rows), 50)
+
+    def test_theme_roles_fallbacks_and_no_color(self):
+        self.assertEqual(theme.normalize_theme("tokyo-night"), "tokyo-night")
+        self.assertEqual(theme.normalize_theme("unknown"), "catppuccin-mocha")
+        mocha = theme.style_fg_colors(256, "catppuccin-mocha")
+        tokyo = theme.style_fg_colors(256, "tokyo-night")
+        self.assertNotEqual(mocha[display.ACCENT], tokyo[display.ACCENT])
+        for colors in (theme.style_fg_colors(256), theme.style_fg_colors(16), theme.style_fg_colors(8)):
+            self.assertEqual(set(colors), set(range(1, display.STYLE_COUNT)))
+        self.assertTrue(all(0 <= value < 16 for value in theme.style_fg_colors(16).values()))
+        self.assertTrue(all(0 <= value < 8 for value in theme.style_fg_colors(8).values()))
+        with (
+            patch.object(display.curses, "has_colors", return_value=True),
+            patch.object(display.curses, "init_pair") as init_pair,
+            patch.dict(os.environ, {"NO_COLOR": "1"}),
+        ):
+            palette = display.palette()
+        init_pair.assert_not_called()
+        self.assertEqual(len(palette), display.STYLE_COUNT)
+        self.assertNotEqual(palette[display.BRANCH], 0)
+        with (
+            patch.object(display.curses, "has_colors", return_value=True) as has_colors,
+            patch.dict(os.environ, {"NO_COLOR": "1"}),
+        ):
+            display.palette()
+        has_colors.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -38,6 +38,24 @@ CATALOG: dict[str, str] = {
     "INFERENCE HISTORY / SUMMARY / PLE: {ple} / filter: {filter}": (
         "INFERENCE HISTORY / СВОДКА / PLE: {ple} / filter: {filter}"
     ),
+    "Summary": "Сводка",
+    "Detailed": "Подробно",
+    "Filter": "Фильтр",
+    "Metrics": "Метрики",
+    "Sort": "Сортировка",
+    "Help": "Справка",
+    "View": "Вид",
+    "Base": "База",
+    "Prompt": "Промпт",
+    "Changes": "Изменения",
+    "Legacy": "Legacy",
+    "Details": "Детали",
+    "Select": "Выбор",
+    "Expand": "Раскрыть",
+    "Quit": "Выход",
+    "Baseline {quant} · {bucket} · decode tok/s: {decode} · prefill tok/s: {prefill}": (
+        "База {quant} · {bucket} · decode tok/s: {decode} · prefill tok/s: {prefill}"
+    ),
     "GLOSSARY: ": "ОБОЗНАЧЕНИЯ: ",
     "? — help": "? — справка",
     "  no real measurements": "  нет реальных замеров",
@@ -131,13 +149,9 @@ CATALOG: dict[str, str] = {
     "1..5 — sections; ←/→ — sections; ↑/↓/PgUp/PgDn/Home — scroll; q — quit": (
         "1..5 — разделы; ←/→ — разделы; ↑/↓/PgUp/PgDn/Home — прокрутка; q — выход"
     ),
-    "REFERENCE = reference decode/prefill summary line for the profile quant; PANEL = Spec-Bench panel (14 prompts, up to 128 new tokens, median over repeats, ratio-of-sums)": (  # noqa: E501
-        "REFERENCE = эталонная строка decode/prefill для кванта профиля; "
+    "BASELINE = reference decode/prefill summary line for the profile quant; PANEL = Spec-Bench panel (14 prompts, up to 128 new tokens, median over repeats, ratio-of-sums)": (  # noqa: E501
+        "BASELINE = эталонная строка decode/prefill для кванта профиля; "
         "PANEL = Spec-Bench панель (14 промптов, до 128 новых токенов, медиана по повторам, ratio-of-sums)"
-    ),
-    "Reference {quant}, {bucket}:  decode  llama.cpp {ld} │ nospec {nd} │ dflash2 {dd}{mult}   prefill  llama.cpp {lp} │ nospec {np} │ dflash2 {dp}": (  # noqa: E501
-        "Эталон {quant}, {bucket}:  decode  llama.cpp {ld} │ nospec {nd} │ dflash2 {dd}{mult}   "
-        "prefill  llama.cpp {lp} │ nospec {np} │ dflash2 {dp}"
     ),
     "Qwen base model (Alibaba), MoE 35B/3B active, arch qwen4_moe/qwen4exp": (
         "база Qwen (Alibaba), MoE 35B/3B активных, arch qwen4_moe/qwen4exp"

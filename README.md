@@ -87,11 +87,11 @@ Or put the same values in `~/.config/infertop/config.toml` (see [Configuration](
 | `infertop ingest --gate-b RUN_ID` | Import accuracy JSON artifacts from a run as an `eval` record. |
 | `infertop ingest --manual JSON` | Record documented measurements without a raw run directory. |
 
-The summary shows a short `? — help` hint; the full quant notation, column legend and symbols live in the `?` help overlay.
+The history screen uses one header line (`infertop · History · Summary` plus labelled state such as `PLE: IQ4_NL · Filter: all quants`), a `Baseline ...` reference line, a quant tree (`├─`/`└─`, ASCII `|-`/`` `- `` fallback) with the quant name only on the first bucket row, and an inverted status bar with highlighted keys (`? Help`, `v View`, `e PLE`, ...). On narrow windows hints truncate from the tail while `? Help` stays visible; the full quant notation, column legend and symbols live in the help overlay.
 
 Useful history flags: `--summary-ple iq4_nl\|bf16\|q8_0\|f16\|all`, `--details`, `--base-only`, `--hide-synthetic`, `--protocol-series`, `--compare RUN_ID`, `--model`, `--quant`, `--ple`, `--mode`, `--kind`, `--source`, `--prompt-len`, `--prompt-min`, `--changed-only`, `--show-legacy`, `--help-legend`.
 
-Common flags: `--local` (never forward via SSH), `--feed` (internal JSON feed), `--no-gpu`, `--width N` for `--plain`, `--lang en|ru`.
+Common flags: `--local` (never forward via SSH), `--feed` (internal JSON feed), `--no-gpu`, `--width N` for `--plain`, `--lang en|ru`, `--theme catppuccin-mocha|tokyo-night`.
 
 The layout adapts to terminal size (minimum 50×10; wide dashboard from 136×32, three-pane plan/tail view on very wide terminals). Every long list is reachable by scrolling.
 
@@ -132,6 +132,7 @@ data_dir = "~/data/infertop" # persistent data base (default: ~/.local/share/inf
 log_dir = "~/data/infertop/logs" # logs (default: data_dir/logs)
 work_dir = "~/work"          # optional base directory allowed for run scripts
 lang = "en"                  # "en" (default) or "ru"
+theme = "catppuccin-mocha"   # "catppuccin-mocha" (default) or "tokyo-night"
 storage = "sqlite"           # "sqlite" (default) or "postgres"
 
 [postgres]
@@ -146,7 +147,7 @@ local_hostname = "bench-node" # optional: treat this hostname as local
 
 Environment variables: `INFERTOP_CONFIG`, `INFERTOP_PROFILE`, `INFERTOP_ROOT`, `INFERTOP_DB`, `INFERTOP_DATA_DIR`, `INFERTOP_LOG_DIR`, `INFERTOP_WORK_DIR`, `INFERTOP_LANG`, `INFERTOP_STORAGE`, `INFERTOP_POSTGRES_DSN`, `INFERTOP_POSTGRES_SERVICE`, `INFERTOP_SSH_HOST`, `INFERTOP_SSH_COMMAND`, `INFERTOP_LOCAL_HOSTNAME`, and `INFERTOP_RUN_DIR` (for the opt-in writer).
 
-CLI flags map directly: `--config`, `--profile`, `--root`, `--db` (alias `--history-db`), `--data-dir`, `--log-dir`, `--storage`, `--postgres-dsn`, `--postgres-service`, `--work-dir`, `--lang`, `--ssh-host`, `--ssh-command`.
+CLI flags map directly: `--config`, `--profile`, `--root`, `--db` (alias `--history-db`), `--data-dir`, `--log-dir`, `--storage`, `--postgres-dsn`, `--postgres-service`, `--work-dir`, `--lang`, `--theme`, `--ssh-host`, `--ssh-command`.
 
 ### Data paths
 
@@ -177,6 +178,10 @@ A profile is only loaded when requested; the generic core never assumes a partic
 ## Interface language
 
 English is the source language and the default. Pass `--lang ru` or set `lang = "ru"` in the config to use the simple built-in Russian string catalog (`src/infertop/locales/ru.py`). No external localization dependency is required.
+
+## Color theme
+
+All TUI colors come from semantic roles in `src/infertop/render/theme.py` (title, header, status bar, dim, accent, good/bad/warn, model, quant family Q/IQ, bit scale 2..8 cold-to-warm, modifiers, bucket digits/K, branch). The default palette is Catppuccin Mocha; `--theme tokyo-night` or `theme = "tokyo-night"` selects Tokyo Night. Each palette has 256-color and 16/8-color fallbacks, and `NO_COLOR` disables color pairs while keeping reverse/dim/bold attributes.
 
 ## SQLite schema
 

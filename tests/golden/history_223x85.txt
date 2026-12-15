@@ -1,17 +1,15 @@
-[4] HISTORY
-INFERENCE HISTORY / SUMMARY / PLE: IQ4_NL / filter: all quants
-? — help
-Reference UD-IQ4_XS, PANEL:  decode  llama.cpp · │ nospec 105.6 (README, not in summary) │ dflash2 138.4 (README, not in summary) (×1.31 vs nospec)   prefill  llama.cpp · │ nospec 1802.7 (README, not in summary) │ dflash2
-1793.4 (README, not in summary)
+infertop · History · Summary   PLE: IQ4_NL · Filter: all quants
+Baseline UD-IQ4_XS · PANEL · decode tok/s: nospec 105.6 (README, not in summary) · dflash2 138.4 (README, not in summary) (×1.31 vs nospec) · prefill tok/s: nospec 1802.7 (README, not in summary) · dflash2 1793.4 (README,
+not in summary)
                                                  │            DECODE nospec             │            DECODE dflash2           │        PREFILL tok/s        │     ACCEPT avg    │                   COMPARISON
                                                  │ ──────────────────────────────────── │ ─────────────────────────────────── │ ─────────────────────────── │ ───────────────── │ ─────────────────────────────────────────────
 QUANT                PLACE         BUCKET        │        START          NOW         Δ% │        START         NOW         Δ% │           ns            df2 │               df2 │        llama.cpp         Strata          Maya
 Qwen4-35B-A3B-Cyber · sergiogmn fine-tune on top of Qwen4-35B-A3B (LoRA/abliterated), arch qwen4_moe/qwen4exp
   CYBER · sergiogmn
 CYBER-Q4_K_M         1gpu          PANEL         │            —         88.0          — │            ·           ·          · │        900.0              · │                 · │                ·              ·             ·
-CYBER-Q4_K_M         1gpu          2K            │            ·            ·          · │            ·           ·          · │            ·              · │                 · │                ·              ·             ·
-CYBER-Q4_K_M         1gpu          4K            │            ·            ·          · │            ·           ·          · │            ·              · │                 · │                ·              ·             ·
-CYBER-Q4_K_M         1gpu          32K           │            ·            ·          · │            ·           ·          · │            ·              · │                 · │                ·              ·             ·
+├─                   1gpu          2K            │            ·            ·          · │            ·           ·          · │            ·              · │                 · │                ·              ·             ·
+├─                   1gpu          4K            │            ·            ·          · │            ·           ·          · │            ·              · │                 · │                ·              ·             ·
+└─                   1gpu          32K           │            ·            ·          · │            ·           ·          · │            ·              · │                 · │                ·              ·             ·
 
 
 
@@ -82,4 +80,6 @@ CYBER-Q4_K_M         1gpu          32K           │            ·            ·
 
 
 
- 4/5  overview plan tail history quality  v detailed  e PLE: IQ4_NL  b base quants: OFF  p prompt≥2000  c changes: OFF  l legacy: OFF  Tab metrics i details s sort   arrows scroll   ? help  q quit   223x85
+
+
+? Help  v View  e PLE  b Base  p Prompt  c Changes  l Legacy  s Sort  Tab Metrics  i Details  j/k Select  Enter Expand  q Quit                                                                                          223x85

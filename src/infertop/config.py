@@ -16,6 +16,7 @@ class Settings:
     work_dir: Path | None = None
     profile: str | None = None
     lang: str = "en"
+    theme: str = "catppuccin-mocha"
     ssh_host: str | None = None
     ssh_command: str = "infertop"
     local_hostname: str | None = None
@@ -98,6 +99,7 @@ def _config_values(data):
         work_dir=_path(data.get("work_dir")),
         profile=_text(data.get("profile")),
         lang=data.get("lang") if isinstance(data.get("lang"), str) and data.get("lang") else "en",
+        theme=_text(data.get("theme")) or "catppuccin-mocha",
         ssh_host=_text(data.get("ssh_host") or ssh.get("host")),
         ssh_command=_text(data.get("ssh_command") or ssh.get("command")) or "infertop",
         local_hostname=_text(data.get("local_hostname") or ssh.get("local_hostname")),
@@ -117,6 +119,7 @@ ENV_MAP = {
     "work_dir": ("INFERTOP_WORK_DIR", _path),
     "profile": ("INFERTOP_PROFILE", _text),
     "lang": ("INFERTOP_LANG", _text),
+    "theme": ("INFERTOP_THEME", _text),
     "ssh_host": ("INFERTOP_SSH_HOST", _text),
     "ssh_command": ("INFERTOP_SSH_COMMAND", _text),
     "local_hostname": ("INFERTOP_LOCAL_HOSTNAME", _text),
@@ -142,6 +145,12 @@ def _apply_env(values, env):
 def _resolve_options(values, env):
     values["lang"] = values["lang"] or "en"
     values["ssh_command"] = values["ssh_command"] or "infertop"
+    theme = (values["theme"] or "catppuccin-mocha").strip().lower().replace("_", "-")
+    from infertop.render.theme import THEME_NAMES
+
+    if theme not in THEME_NAMES:
+        raise ValueError("theme must be one of: " + ", ".join(THEME_NAMES))
+    values["theme"] = theme
     storage = (values["storage"] or "sqlite").lower()
     if storage not in ("sqlite", "postgres"):
         raise ValueError("storage must be 'sqlite' or 'postgres'")

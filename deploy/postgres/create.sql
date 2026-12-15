@@ -1,5 +1,7 @@
 -- Bootstrap role, database and schema for infertop.
 -- Run as a PostgreSQL superuser. Passwords are set separately; never store them here.
+-- If client access uses ~/.pgpass, keep its host spelling identical to pg_service.conf
+-- (for example localhost, not 127.0.0.1).
 CREATE ROLE infertop LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT;
 CREATE DATABASE infertop OWNER postgres ENCODING 'UTF8';
 REVOKE ALL ON DATABASE infertop FROM PUBLIC;

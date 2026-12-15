@@ -149,7 +149,7 @@ class ConfigTests(unittest.TestCase):
         self.assertIsNone(settings.postgres_dsn)
 
         config.write_text(
-            'storage = "postgres"\ndsn = "host=127.0.0.1 port=5432 dbname=infertop user=infertop"\n'
+            'storage = "postgres"\ndsn = "host=localhost port=5432 dbname=infertop user=infertop"\n'
         )
         settings = load_settings(config_file=str(config), env={"HOME": str(self.home)})
         self.assertEqual(settings.storage, "postgres")

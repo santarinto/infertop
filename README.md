@@ -136,7 +136,7 @@ storage = "sqlite"           # "sqlite" (default) or "postgres"
 
 [postgres]
 service = "infertop"         # libpq service from pg_service.conf; or use dsn = "host=... dbname=... user=..."
-# dsn = "host=127.0.0.1 port=5432 dbname=infertop user=infertop"
+# dsn = "host=localhost port=5432 dbname=infertop user=infertop"
 
 [ssh]
 host = "bench-node"          # optional: forward to this SSH host when no local run exists
@@ -155,7 +155,7 @@ CLI flags map directly: `--config`, `--profile`, `--root`, `--db` (alias `--hist
 Storage backends:
 
 - `storage = "sqlite"` (default): no external dependencies, schema version 2, read-only URI reads, transactional UPSERT.
-- `storage = "postgres"`: requires the `postgres` extra (`psycopg` 3). The schema is one `runs` table with `payload JSONB` and the same `run_id` / `meta_mtime_ns` UPSERT semantics. Configure either a libpq service name (`service = "infertop"` in `~/.pg_service.conf`) or a DSN; never put passwords in `config.toml` — use `~/.pgpass` (mode 600) or `PGPASSWORD` from the environment.
+- `storage = "postgres"`: requires the `postgres` extra (`psycopg` 3). The schema is one `runs` table with `payload JSONB` and the same `run_id` / `meta_mtime_ns` UPSERT semantics. Configure either a libpq service name (`service = "infertop"` in `~/.pg_service.conf`) or a DSN; never put passwords in `config.toml` — use `~/.pgpass` (mode 600) or `PGPASSWORD` from the environment. Keep the host identical everywhere: libpq matches `.pgpass` literally, so if the service/DSN says `host=localhost`, the `.pgpass` line must use `localhost` (not `127.0.0.1`).
 
 `deploy/postgres/create.sql` creates the separate `infertop` role, database and schema (run it as a PostgreSQL superuser; set the role password separately with psql `\password`). To copy history from SQLite to PostgreSQL idempotently with row-count and payload-hash verification:
 

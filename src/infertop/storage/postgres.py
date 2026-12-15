@@ -1,10 +1,7 @@
 """Optional PostgreSQL backend using psycopg 3 and JSONB payloads."""
 
-import configparser
 import json
-import os
 import re
-from pathlib import Path
 
 from infertop.config import validate_postgres_dsn, validate_postgres_service
 from infertop.storage.base import SCHEMA_VERSION, encoded, upgrade_legacy
@@ -18,43 +15,6 @@ COMMENT_SQL = f"COMMENT ON TABLE runs IS 'infertop schema_version={SCHEMA_VERSIO
 VERSION_RE = re.compile(r"infertop schema_version=(\d+)")
 
 
-def service_file_paths():
-    explicit = os.getenv("PGSERVICEFILE")
-    if explicit:
-        return [Path(explicit).expanduser()]
-    paths = [Path.home() / ".pg_service.conf"]
-    sysconf = os.getenv("PGSYSCONFDIR")
-    if sysconf:
-        paths.append(Path(sysconf) / "pg_service.conf")
-    return paths
-
-
-def resolve_service(service):
-    """Expand a libpq service section into conninfo options."""
-    for path in service_file_paths():
-        if not path.is_file():
-            continue
-        parser = configparser.ConfigParser(interpolation=None)
-        try:
-            parser.read(path, encoding="utf-8")
-        except (OSError, configparser.Error):
-            continue
-        if not parser.has_section(service):
-            continue
-        options = dict(parser.items(service))
-        if "password" in options:
-            raise ValueError("PostgreSQL password must come from ~/.pgpass or PGPASSWORD, not pg_service.conf")
-        return options
-    return None
-
-
-def conninfo_from_service_options(options):
-    def quote(value):
-        return "'" + str(value).replace("\\", "\\\\").replace("'", "\\'") + "'"
-
-    return " ".join(f"{key}={quote(value)}" for key, value in options.items())
-
-
 class PostgresStorage:
     """Thin psycopg 3 backend; the schema is one runs table with JSONB payload."""
 
@@ -66,8 +26,7 @@ class PostgresStorage:
             self.conninfo = dsn
         elif service:
             validate_postgres_service(service)
-            options = resolve_service(service)
-            self.conninfo = conninfo_from_service_options(options) if options else f"service={service}"
+            self.conninfo = f"service={service}"
         else:
             raise ValueError("postgres storage requires a DSN or libpq service name")
         self._psycopg = None

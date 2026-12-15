@@ -185,15 +185,11 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             load_settings(config_file=str(missing), env={"HOME": str(self.home)})
 
-    def test_postgres_service_file_expansion(self):
-        service_file = self.home / "pg_service.conf"
-        service_file.write_text(
-            "[infertop]\nhost=localhost\nport=5432\ndbname=infertop\nuser=infertop\n"
-        )
-        with patch.dict(os.environ, {"PGSERVICEFILE": str(service_file)}):
-            storage = PostgresStorageForTest(service="infertop")
-        self.assertIn("host='localhost'", storage.conninfo)
-        self.assertIn("user='infertop'", storage.conninfo)
+    def test_postgres_service_option(self):
+        with self.assertRaises(ValueError):
+            PostgresStorageForTest(service="bad service")
+        storage = PostgresStorageForTest(service="infertop")
+        self.assertEqual(storage.conninfo, "service=infertop")
 
     def test_version_flag(self):
         env = cli_env({"HOME": str(self.home)})

@@ -39,7 +39,7 @@ uv pip install .
 uv pip install -e ".[dev]"
 ```
 
-This installs the `infertop` console script and also enables `python -m infertop`. The optional `postgres` extra adds `psycopg` 3 for the PostgreSQL history backend; SQLite remains the dependency-free default.
+This installs the `infertop` console script and also enables `python -m infertop`. The optional `postgres` extra adds `psycopg[binary]` 3 (with libpq support for `pg_service.conf`) for the PostgreSQL history backend; SQLite remains the dependency-free default.
 
 ### Versioned local install
 

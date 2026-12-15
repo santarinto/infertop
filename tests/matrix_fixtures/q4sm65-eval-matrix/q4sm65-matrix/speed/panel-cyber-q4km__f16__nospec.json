@@ -1,0 +1,26 @@
+{
+  "set": "panel",
+  "pack": "cyber-q4km",
+  "ple": "f16",
+  "mode": "nospec",
+  "placement_declared": "1gpu",
+  "placement": "1gpu",
+  "backend": "vram",
+  "kv": "int8",
+  "max_seq": 65536,
+  "max_new": 128,
+  "binary_sha256": "25984bd9de1a4d8c97a009ecee42f09bba3f09c7d960281dbc7e15ad0690b2b2",
+  "prompts": [
+    {
+      "prompt_id": "spec-dialogue-84",
+      "task_type": "dialogue",
+      "prompt_len": 62,
+      "prompt_sha": "72742cfb7c42ee6ffd04f0bc3d5ab97a51b7dd19a26b7faa8d894de544326bda",
+      "decode_tps": 88.0,
+      "prefill_tps": 900.0,
+      "ttft_s": 0.5,
+      "avg_accept": null
+    }
+  ],
+  "errors": []
+}

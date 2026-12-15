@@ -1,0 +1,10 @@
+{
+  "run_id": "q4sm65-eval-matrix",
+  "cmd": ["bash", "/srv/bench/q4sm65_quant_matrix_gpu.sh"],
+  "pgid": 3147505,
+  "start_ts": "2026-12-14T23:17:55.096400+00:00",
+  "status": "running",
+  "exit_code": null,
+  "start_ticks": "43447154",
+  "boot_id": "fixture"
+}

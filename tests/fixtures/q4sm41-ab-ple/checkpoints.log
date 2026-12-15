@@ -1,0 +1,33 @@
+2026-12-14T02:01:03Z	q4sm41-ab begin engine=archive/qwen4_fast_iq_sm75
+2026-12-14T02:01:03Z	preflight recorded
+2026-12-14T02:06:33Z	bf16 download finished size=40960917696, verifying sha256
+2026-12-14T02:08:22Z	ok: bf16 sha256 verified
+2026-12-14T02:08:22Z	context 2k begin variants=iq4_nl q8_0 bf16
+2026-12-14T02:08:39Z	cell ok ctx=2k var=iq4_nl cycle=warmup wall=16.754s prefill=1133.0 decode=465.9 accept=6.892
+2026-12-14T02:09:03Z	cell ok ctx=2k var=q8_0 cycle=warmup wall=23.775s prefill=1138.4 decode=450.4 accept=6.711
+2026-12-14T02:12:57Z	cell ok ctx=2k var=bf16 cycle=warmup wall=234.052s prefill=1131.0 decode=238.3 accept=3.806
+2026-12-14T02:13:35Z	cell ok ctx=2k var=iq4_nl cycle=1 wall=37.895s prefill=1126.6 decode=466.1 accept=6.892
+2026-12-14T02:13:57Z	cell ok ctx=2k var=q8_0 cycle=1 wall=21.737s prefill=1133.3 decode=452.0 accept=6.711
+2026-12-14T02:14:33Z	cell ok ctx=2k var=bf16 cycle=1 wall=35.835s prefill=1145.8 decode=238.1 accept=3.806
+2026-12-14T02:14:53Z	cell ok ctx=2k var=iq4_nl cycle=2 wall=20.117s prefill=1137.5 decode=466.9 accept=6.892
+2026-12-14T02:15:13Z	cell ok ctx=2k var=q8_0 cycle=2 wall=20.530s prefill=1134.6 decode=452.8 accept=6.711
+2026-12-14T02:15:45Z	cell ok ctx=2k var=bf16 cycle=2 wall=31.919s prefill=1142.9 decode=238.5 accept=3.806
+2026-12-14T02:16:02Z	cell ok ctx=2k var=iq4_nl cycle=3 wall=16.573s prefill=1130.9 decode=466.5 accept=6.892
+2026-12-14T02:16:22Z	cell ok ctx=2k var=q8_0 cycle=3 wall=20.348s prefill=1126.4 decode=452.9 accept=6.711
+2026-12-14T02:17:06Z	cell ok ctx=2k var=bf16 cycle=3 wall=43.325s prefill=1129.7 decode=238.0 accept=3.806
+2026-12-14T02:17:06Z	context 2k done
+2026-12-14T02:17:06Z	context 32k begin variants=iq4_nl q8_0 bf16
+2026-12-14T02:17:50Z	cell ok ctx=32k var=iq4_nl cycle=warmup wall=43.898s prefill=1116.5 decode=293.3 accept=4.636
+2026-12-14T02:18:39Z	cell ok ctx=32k var=q8_0 cycle=warmup wall=49.542s prefill=1118.3 decode=282.7 accept=4.474
+2026-12-14T02:19:46Z	cell ok ctx=32k var=bf16 cycle=warmup wall=66.584s prefill=1117.2 decode=287.4 accept=4.554
+2026-12-14T02:20:30Z	cell ok ctx=32k var=iq4_nl cycle=1 wall=43.866s prefill=1116.2 decode=293.2 accept=4.636
+2026-12-14T02:21:19Z	cell ok ctx=32k var=q8_0 cycle=1 wall=48.745s prefill=1118.5 decode=282.7 accept=4.474
+2026-12-14T02:22:17Z	cell ok ctx=32k var=bf16 cycle=1 wall=58.578s prefill=1117.4 decode=287.5 accept=4.554
+2026-12-14T02:23:02Z	cell ok ctx=32k var=iq4_nl cycle=2 wall=44.359s prefill=1115.8 decode=293.0 accept=4.636
+2026-12-14T02:23:51Z	cell ok ctx=32k var=q8_0 cycle=2 wall=49.095s prefill=1118.9 decode=282.8 accept=4.474
+2026-12-14T02:24:48Z	cell ok ctx=32k var=bf16 cycle=2 wall=56.869s prefill=1116.7 decode=287.2 accept=4.554
+2026-12-14T02:25:32Z	cell ok ctx=32k var=iq4_nl cycle=3 wall=43.943s prefill=1116.8 decode=293.3 accept=4.636
+2026-12-14T02:26:21Z	cell ok ctx=32k var=q8_0 cycle=3 wall=48.954s prefill=1117.2 decode=282.3 accept=4.474
+2026-12-14T02:27:17Z	cell ok ctx=32k var=bf16 cycle=3 wall=56.433s prefill=1118.8 decode=287.5 accept=4.554
+2026-12-14T02:27:17Z	context 32k done
+2026-12-14T02:27:17Z	q4sm41-ab done failures=0 results=archive/results.tsv

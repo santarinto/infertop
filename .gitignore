@@ -1,0 +1,33 @@
+# Python and local tooling
+__pycache__/
+*.py[cod]
+.venv/
+.egg-info/
+build/
+dist/
+.ruff_cache/
+.mypy_cache/
+.pytest_cache/
+.runmon-cache/
+.infertop-cache/
+
+# Logs, local scratch and databases
+*.log
+!tests/fixtures/**/*.log
+!tests/matrix_fixtures/**/*.log
+term-size.txt
+*.bak*
+runmon.bak-*/
+runmon.db
+*.db
+
+# Internal notes and AI assistant files
+.research/
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+.opencode/
+.serena/
+.claude/
+.cursor/
+.codex/

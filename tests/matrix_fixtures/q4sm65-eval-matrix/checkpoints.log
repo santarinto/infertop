@@ -1,0 +1,69 @@
+2026-12-14T23:17:55Z	q4sm65-matrix begin repo=/srv/bench/q4sm41-step1 eta~11h(46800s) packs=6x4ple+speed
+2026-12-14T23:36:08Z	preflight recorded
+2026-12-14T23:36:08Z	ok: pack preflight
+2026-12-14T23:36:09Z	ok: disk-check
+2026-12-14T23:36:09Z	ok: runmon manifest expected_s=46800
+2026-12-14T23:36:09Z	start: gsm-convert
+2026-12-14T23:36:09Z	ok: gsm-convert
+2026-12-14T23:36:09Z	start: freeze-datasets
+2026-12-14T23:36:09Z	ok: freeze-datasets
+2026-12-14T23:36:09Z	ok: speed prompt sets (control + panel)
+2026-12-14T23:36:09Z	start: cpu-tests
+2026-12-14T23:36:13Z	ok: cpu-tests
+2026-12-14T23:36:13Z	start: build-engine
+2026-12-14T23:39:27Z	ok: build-engine
+2026-12-14T23:39:27Z	ok: engine sha256 25984bd9de1a...
+2026-12-14T23:39:27Z	ok: engine sha256 25984bd9de1a
+2026-12-14T23:39:27Z	start: speed-control-ud_iq2xs-bf16-nospec
+2026-12-14T23:44:46Z	ok: speed-control-ud_iq2xs-bf16-nospec
+2026-12-14T23:44:46Z	start: speed-control-ud_iq2xs-bf16-dflash2
+2026-12-14T23:46:09Z	ok: speed-control-ud_iq2xs-bf16-dflash2
+2026-12-14T23:46:09Z	start: speed-control-ud_iq2xs-f16-nospec
+2026-12-14T23:49:20Z	ok: speed-control-ud_iq2xs-f16-nospec
+2026-12-14T23:49:20Z	start: speed-control-ud_iq2xs-f16-dflash2
+2026-12-14T23:50:21Z	ok: speed-control-ud_iq2xs-f16-dflash2
+2026-12-14T23:50:21Z	start: speed-control-ud_iq2xs-iq4_nl-nospec
+2026-12-14T23:50:56Z	ok: speed-control-ud_iq2xs-iq4_nl-nospec
+2026-12-14T23:50:56Z	start: speed-control-ud_iq2xs-iq4_nl-dflash2
+2026-12-14T23:51:15Z	ok: speed-control-ud_iq2xs-iq4_nl-dflash2
+2026-12-14T23:51:15Z	start: speed-control-ud_iq2xs-q8_0-nospec
+2026-12-14T23:52:11Z	ok: speed-control-ud_iq2xs-q8_0-nospec
+2026-12-14T23:52:11Z	start: speed-control-ud_iq2xs-q8_0-dflash2
+2026-12-14T23:52:34Z	ok: speed-control-ud_iq2xs-q8_0-dflash2
+2026-12-14T23:52:34Z	start: speed-control-gsq-iq3xxs-bf16-nospec
+2026-12-14T23:55:08Z	ok: speed-control-gsq-iq3xxs-bf16-nospec
+2026-12-14T23:55:08Z	start: speed-control-gsq-iq3xxs-bf16-dflash2
+2026-12-14T23:55:57Z	ok: speed-control-gsq-iq3xxs-bf16-dflash2
+2026-12-14T23:55:57Z	start: speed-control-gsq-iq3xxs-f16-nospec
+2026-12-14T23:58:27Z	ok: speed-control-gsq-iq3xxs-f16-nospec
+2026-12-14T23:58:27Z	start: speed-control-gsq-iq3xxs-f16-dflash2
+2026-12-14T23:59:05Z	ok: speed-control-gsq-iq3xxs-f16-dflash2
+2026-12-14T23:59:05Z	start: speed-control-gsq-iq3xxs-iq4_nl-nospec
+2026-12-14T23:59:41Z	ok: speed-control-gsq-iq3xxs-iq4_nl-nospec
+2026-12-14T23:59:41Z	start: speed-control-gsq-iq3xxs-iq4_nl-dflash2
+2026-12-15T00:00:03Z	ok: speed-control-gsq-iq3xxs-iq4_nl-dflash2
+2026-12-15T00:00:03Z	start: speed-control-gsq-iq3xxs-q8_0-nospec
+2026-12-15T00:01:57Z	ok: speed-control-gsq-iq3xxs-q8_0-nospec
+2026-12-15T00:01:57Z	start: speed-control-gsq-iq3xxs-q8_0-dflash2
+2026-12-15T00:02:24Z	ok: speed-control-gsq-iq3xxs-q8_0-dflash2
+2026-12-15T00:02:24Z	start: speed-control-ud_iq4xs-bf16-nospec
+2026-12-15T00:06:05Z	ok: speed-control-ud_iq4xs-bf16-nospec
+2026-12-15T00:06:05Z	start: speed-control-ud_iq4xs-bf16-dflash2
+2026-12-15T00:07:21Z	ok: speed-control-ud_iq4xs-bf16-dflash2
+2026-12-15T00:07:21Z	start: speed-control-ud_iq4xs-f16-nospec
+2026-12-15T00:10:16Z	ok: speed-control-ud_iq4xs-f16-nospec
+2026-12-15T00:10:16Z	start: speed-control-ud_iq4xs-f16-dflash2
+2026-12-15T00:10:54Z	ok: speed-control-ud_iq4xs-f16-dflash2
+2026-12-15T00:10:54Z	start: speed-control-ud_iq4xs-iq4_nl-nospec
+2026-12-15T00:11:24Z	ok: speed-control-ud_iq4xs-iq4_nl-nospec
+2026-12-15T00:11:24Z	start: speed-control-ud_iq4xs-iq4_nl-dflash2
+2026-12-15T00:11:46Z	ok: speed-control-ud_iq4xs-iq4_nl-dflash2
+2026-12-15T00:11:46Z	start: speed-control-ud_iq4xs-q8_0-nospec
+2026-12-15T00:13:04Z	ok: speed-control-ud_iq4xs-q8_0-nospec
+2026-12-15T00:13:04Z	start: speed-control-ud_iq4xs-q8_0-dflash2
+2026-12-15T00:13:31Z	ok: speed-control-ud_iq4xs-q8_0-dflash2
+2026-12-15T00:13:31Z	start: speed-control-cyber-q4km-bf16-nospec
+2026-12-15T00:16:35Z	ok: speed-control-cyber-q4km-bf16-nospec
+2026-12-15T00:16:35Z	start: speed-control-cyber-q4km-bf16-dflash2
+2026-12-15T00:17:40Z	ok: speed-control-cyber-q4km-bf16-dflash2
+2026-12-15T00:17:40Z	start: speed-control-cyber-q4km-f16-nospec

@@ -1,0 +1,2 @@
+cyber-q4km f16 nospec [control] spec-synthetic-2048 (synthetic): decode=90.5 prefill=1078.9 accept=None
+speed cell OK: cyber-q4km x f16 x nospec [control] placement=1gpu backend=vram

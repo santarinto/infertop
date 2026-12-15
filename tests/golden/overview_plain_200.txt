@@ -1,0 +1,42 @@
+ INFERTOP   RUNNING   proc activity 140s ago   q4sm65-eval-matrix   checkpoints                                                                                        finish ~12:17:55    00:20:00 UTC 
+RUN    time  plan ~13:00:00             [##########...................................................................................................................]   8.0%   01:02:05   ETA 11:57:55
+STAGE    31  speed-control-cyber-q4km-f16-nospec [                                                no estimate                                                 ] no estimate   00:02:20   ETA no estimate
+STEP    1/1  speed-control-cyber-q4km-f16-nospec [                                                no estimate                                                 ] no estimate   00:02:20   ETA no estimate
+Now   Speed test · pack cyber-q4km · PLE f16 · no speculation · control 2048×32 · prompt 1/1 · repeat 3/3
+ETA based on: run = manifest 13:00:00 − elapsed | stage = no estimate | step = no estimate | last output 5s ago
+FINISHED  4 stages + 26/96 cells
+ 1 ok    gsm-convert           00:00:00
+ 2 ok    freeze-datasets       00:00:00
+ 3 ok    cpu-tests             00:00:04
+ 4 ok    build-engine          00:03:14
+NEXT
+pack 1/6 ud_iq2xs · speed 8/16 · quality 0/8
+pack 2/6 gsq-iq3xxs · speed 8/16 · quality 0/8
+pack 3/6 ud_iq4xs · speed 8/16 · quality 0/8
+pack 4/6 cyber-q4km · speed 2/16 · quality 0/8
+pack 5/6 base-q6 [1gpu+ram] · speed 0/16 · quality 0/8
+pack 6/6 base-q8_0 [1gpu+ram] · speed 0/16 · quality 0/8
+speed 16 = control+panel × 4 PLE × 2 modes · quality 8 = GSM8K/HumanEval × 4 PLE
+LIVE
+cyber-q4km  prefill 1080.2  decode 90.5
+last: 90.5 tok/s accept -
+LIVENESS / GPU
+PGID 3147505   leader True   group 2
+checkpoint 5s
+log 5s
+GPU0    0%  1275 MHz   53°C   2867 / 23040 MiB
+    PID  S  PROCESS               ELAPSED
+3147505  S  python3              01:02:05
+3177875  D  qwen4_fast_iq_s      00:02:20
+TAIL  control-cyber-q4km__f16__nospec.engine.log
+PROMPT | IN tok | MODE     | OUT tok |   tok/s | accept
+     0 |   2048 | nospec   |      32 |    90.5 |      -
+     1 |   2048 | nospec   |      32 |    90.4 |      -
+     2 |   2048 | nospec   |      32 |    90.5 |      -
+     3 |   2048 | nospec   |      32 |    90.5 |      -
+
+DYNAMICS  GPU idle · 0% util
+RAM 34.0/64.0 GiB · swap 2.0/8.0 GiB
+tempo 1.7 prompts/min · 0.9 output tok/s (log tail: 4 results / stage wall time)
+GPU0 util 0% · VRAM 2867/23040 MiB · power 63.0 W · temp 53°C
+engine log · per-prompt decode tok/s █▁██

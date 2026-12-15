@@ -1,0 +1,10 @@
+[Unit]
+Description=Look for completed infertop runs every minute
+
+[Timer]
+OnStartupSec=10s
+OnUnitInactiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,7 @@
+{
+  "kind": "eval",
+  "model": "Qwen4-35B-A3B",
+  "protocol": {
+    "expected_s": 46800
+  }
+}

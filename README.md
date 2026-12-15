@@ -1,0 +1,206 @@
+# infertop
+
+`infertop` is an htop-style TUI and CLI for monitoring long LLM inference benchmark runs and keeping a history of their measurements.
+
+It watches a directory of run folders, shows live progress (`RUN / STAGE / STEP`, counters, ETA, GPU, engine log tail, live decode/prefill rates, planned matrix cells), and stores completed runs in SQLite so decode, prefill and speculative-acceptance numbers can be compared across models, quants, PLE variants, prompts and batching modes.
+
+![infertop TUI screenshot placeholder](docs/screenshot.png)
+
+> The screenshot placeholder is intentional; a real terminal capture will be added before the first release.
+
+## Read-only guarantees
+
+The monitor is strictly an observer:
+
+- It never starts, stops, signals, locks or modifies a run. It does not import or execute run scripts.
+- Files are opened with `O_RDONLY | O_NOFOLLOW | O_NONBLOCK`, checked to be regular files, and bounded reads/tails are used for large logs.
+- Stage commands and arbitrary log text are never shown verbatim in structured output; tail/projection lines are sanitized and truncated.
+- The only subprocess used by the core is a fixed, read-only `nvidia-smi --query-gpu=...` call. `--no-gpu` disables it.
+- The only network operation is the optional SSH transport configured by the user (`--ssh-host` / `ssh.host`); no data is sent anywhere else.
+- History writes (`infertop ingest`) only touch the configured SQLite database. The optional progress writer (`python -m infertop.writer.progress`) is separate and opt-in for new jobs.
+
+## Installation
+
+`infertop` has no runtime dependencies outside the Python standard library (Python 3.11+).
+
+```bash
+pip install .
+# or, for development (ruff + mypy):
+pip install -e ".[dev]"
+```
+
+With `uv`:
+
+```bash
+uv pip install .
+# development
+uv pip install -e ".[dev]"
+```
+
+This installs the `infertop` console script and also enables `python -m infertop`.
+
+## Quick start
+
+Point the tool at a runs directory (a directory whose immediate children are run directories containing `meta.json`):
+
+```bash
+infertop --root ~/runs
+infertop --root ~/runs --history --plain
+infertop --root ~/runs --quality --plain
+infertop ingest --root ~/runs --db ~/history.db
+```
+
+Or put the same values in `~/.config/infertop/config.toml` (see [Configuration](#configuration)).
+
+## Modes
+
+| Mode | Description |
+|---|---|
+| `infertop [RUN_ID]` | Live curses TUI. Without `RUN_ID` it follows the newest run. |
+| `infertop --plain [RUN_ID]` | One plain-text snapshot (or a stream with `--follow`). |
+| `infertop --json [RUN_ID]` | One JSON object describing the current snapshot. |
+| `infertop --jsonl --follow [RUN_ID]` | JSON change stream (`snapshot`, `change`, `heartbeat`). |
+| `infertop --history [--summary\|--detailed]` | History screen / table. Summary is the default. |
+| `infertop --quality` | Accuracy (`eval`) table with per-dataset deltas and confidence intervals. |
+| `infertop --history --json` | Machine-readable history snapshot (schema versioned in `history`). |
+| `infertop ingest [RUN_ID] [--backfill]` | Archive finished runs into SQLite. `--backfill` re-reads everything and refreshes legacy/summary imports. |
+| `infertop ingest --gate-b RUN_ID` | Import accuracy JSON artifacts from a run as an `eval` record. |
+| `infertop ingest --manual JSON` | Record documented measurements without a raw run directory. |
+
+The summary shows a short `? — help` hint; the full quant notation, column legend and symbols live in the `?` help overlay.
+
+Useful history flags: `--summary-ple iq4_nl\|bf16\|q8_0\|f16\|all`, `--details`, `--base-only`, `--hide-synthetic`, `--protocol-series`, `--compare RUN_ID`, `--model`, `--quant`, `--ple`, `--mode`, `--kind`, `--source`, `--prompt-len`, `--prompt-min`, `--changed-only`, `--show-legacy`, `--help-legend`.
+
+Common flags: `--local` (never forward via SSH), `--feed` (internal JSON feed), `--no-gpu`, `--width N` for `--plain`, `--lang en|ru`.
+
+The layout adapts to terminal size (minimum 50×10; wide dashboard from 136×32, three-pane plan/tail view on very wide terminals). Every long list is reachable by scrolling.
+
+## Keys
+
+| Key | Action |
+|---|---|
+| `1`..`5` | Switch pages: overview, plan, tail, history, quality |
+| `←` / `→` | Previous/next page (when not in history-only mode) |
+| `↑` / `↓`, `PgUp` / `PgDn`, `Home` | Scroll |
+| `Tab` | History detailed view: toggle additional metrics (`ACCEPT`, `TTFT`, `VRAM`, `RSS`) |
+| `i` | History detailed view: toggle run paths and protocol details |
+| `s` | History detailed view: cycle sort column |
+| `v` | History: switch summary / detailed |
+| `e` | History summary: cycle PLE filter |
+| `b` | History: toggle base-model quants only |
+| `p` | History detailed view: cycle minimum prompt length (`0` / `2000` / `4096`) |
+| `c` | History detailed view: changes only |
+| `l` | History detailed view: show legacy/incompatible rows |
+| `j` / `k` | Select a history row or series |
+| `Enter` | Expand/collapse repeated measurements or a series |
+| `?` / `h` | Help overlay with quant notation, columns and symbols |
+| `Esc` | Close help overlay |
+| `q` | Quit |
+
+## Configuration
+
+Configuration is loaded in this order (later wins): TOML file → `INFERTOP_*` environment variables → CLI flags.
+
+Default config path: `~/.config/infertop/config.toml` (or `$XDG_CONFIG_HOME/infertop/config.toml`), overridable with `--config PATH` or `INFERTOP_CONFIG`.
+
+```toml
+# ~/.config/infertop/config.toml
+profile = "generic"          # optional profile name
+root = "~/runs"              # directory with run folders
+db = "~/history.db"          # SQLite history database
+work_dir = "~/work"          # optional base directory allowed for run scripts
+lang = "en"                  # "en" (default) or "ru"
+
+[ssh]
+host = "bench-node"          # optional: forward to this SSH host when no local run exists
+command = "infertop"         # remote command (exec is prepended automatically)
+local_hostname = "bench-node" # optional: treat this hostname as local
+```
+
+Environment variables: `INFERTOP_CONFIG`, `INFERTOP_PROFILE`, `INFERTOP_ROOT`, `INFERTOP_DB`, `INFERTOP_WORK_DIR`, `INFERTOP_LANG`, `INFERTOP_SSH_HOST`, `INFERTOP_SSH_COMMAND`, `INFERTOP_LOCAL_HOSTNAME`, and `INFERTOP_RUN_DIR` (for the opt-in writer).
+
+CLI flags map directly: `--config`, `--profile`, `--root`, `--db` (alias `--history-db`), `--work-dir`, `--lang`, `--ssh-host`, `--ssh-command`.
+
+### Profiles
+
+The core works with explicit paths and a generic checkpoint/results format. Project-specific path defaults, matrix cell formats, legacy archive readers and parsing quirks live in profiles under `src/infertop/profiles/`.
+
+- `generic` (default): no path defaults; configure `root`/`db` explicitly (or with CLI flags). Reads `infertop-protocol.json` manifests.
+- Optional bundled profiles add format adapters and default paths only when selected (`--profile`, `profile = ...`, or `INFERTOP_PROFILE`). Their deployment templates live in `deploy/`.
+
+A profile is only loaded when requested; the generic core never assumes a particular user, host or directory layout.
+
+## Interface language
+
+English is the source language and the default. Pass `--lang ru` or set `lang = "ru"` in the config to use the simple built-in Russian string catalog (`src/infertop/locales/ru.py`). No external localization dependency is required.
+
+## SQLite schema
+
+History is stored in a single SQLite database (`PRAGMA user_version = 2`):
+
+```sql
+CREATE TABLE runs(
+    run_id        TEXT PRIMARY KEY,
+    meta_mtime_ns INTEGER NOT NULL,   -- source meta.json mtime; -1 for manual/eval records
+    payload       TEXT NOT NULL       -- canonical JSON record (sorted keys, compact separators)
+);
+```
+
+Each `payload` is a JSON object containing `run_id`, `kind`, `status`, `source`, `source_path`, `started_at`, `started`, `finished_at`, `exit_code`, `protocol`, `gate_stages`, `verifications`, and a list of `measurements`. A measurement carries its own `protocol`, `phase`, `source_path`, merge/benchmark metrics (`prefill_tps`, `decode_tps`, `avg_accept`, `ttft_s`, `vram_peak_mib`, `host_rss_kb`) and optional pack size fields (`bpw`, `pack_bytes`). Schema version 1 payloads are upgraded on write; reads are always read-only (`mode=ro`).
+
+Ingest is transactional and idempotent: unchanged `meta.json` files are skipped by mtime, changed runs are refreshed, and the parse/DB caches are invalidated after each ingest.
+
+## systemd timer and deployment templates
+
+Profile deployment templates live in `deploy/q4sm/` (systemd units, shell helpers, terminal measurement helper) and contain no machine-specific paths or hostnames.
+
+Example user units (adjust `ExecStart` to your install path):
+
+```ini
+# ~/.config/systemd/user/infertop-history.service
+[Unit]
+Description=Archive finished infertop runs
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=%h/.local/bin/infertop ingest --local
+
+# ~/.config/systemd/user/infertop-history.timer
+[Unit]
+Description=Look for completed infertop runs every minute
+
+[Timer]
+OnStartupSec=10s
+OnUnitInactiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
+```
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now infertop-history.timer
+```
+
+## Development
+
+```bash
+python -m pip install -e ".[dev]"
+ruff check .
+mypy --check-untyped-defs src/infertop
+python -m unittest discover -s tests -v
+```
+
+Golden frames live in `tests/golden/` and fixtures in `tests/fixtures/` and `tests/matrix_fixtures/`. To regenerate golden frames after an intentional layout change:
+
+```bash
+INFERTOP_UPDATE_GOLDEN=1 python -m unittest tests.test_runmon.GoldenTests -v
+```
+
+CI runs lint, type checks, unit/integration tests and golden frame tests on Python 3.11, 3.12 and 3.13.
+
+## License
+
+Apache-2.0. See `LICENSE`.

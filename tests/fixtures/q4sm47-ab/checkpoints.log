@@ -1,0 +1,11 @@
+2026-12-13T15:14:14Z	q4sm47-ab start out=archive/q4sm47-ab src=archive/src
+2026-12-13T15:14:14Z	preflight ok
+2026-12-13T15:14:14Z	build sm_75 engine
+2026-12-13T15:17:12Z	build done ptxas-targets extracted
+2026-12-13T15:17:12Z	gate-a full verify carveout=both
+2026-12-13T15:30:51Z	gate-a full verify done fail=0
+2026-12-13T15:30:51Z	gate-a int8 cross-check
+2026-12-13T15:33:24Z	gate-a int8 cross-check done fail=0
+2026-12-13T15:33:24Z	paired ab bench
+2026-12-13T15:39:50Z	paired ab bench done fail=0
+2026-12-13T15:39:50Z	done fail=0

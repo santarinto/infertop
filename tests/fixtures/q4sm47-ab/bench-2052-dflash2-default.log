@@ -1,0 +1,5 @@
+Private results: sm75-2052-int8-dflash2-time-XcffC6
+[DFLASH2] 32 tokens | 179.3 tok/s | avg_accept=2.583 | prefill=1744.3 tok/s (ttft=1.176s)
+[DFLASH2] 32 tokens | 179.8 tok/s | avg_accept=2.583 | prefill=1811.1 tok/s (ttft=1.133s)
+[DFLASH2] 32 tokens | 179.8 tok/s | avg_accept=2.583 | prefill=1810.9 tok/s (ttft=1.133s)
+[DFLASH2] 32 tokens | 179.8 tok/s | avg_accept=2.583 | prefill=1812.9 tok/s (ttft=1.132s)

@@ -1,0 +1,1590 @@
+"""History and quality table renderers."""
+
+import json
+import math
+import re
+from typing import Any
+
+from infertop import runtime
+from infertop.i18n import tr
+from infertop.parsers import quantmeta
+from infertop.parsers.quantfilter import BASE_FILTER_LEGEND, filter_base_rows
+from infertop.render.common import (
+    ACCENT,
+    BAD,
+    BAND,
+    BLUE,
+    DIM,
+    DOWN,
+    GOOD,
+    MODIFIER,
+    NORMAL,
+    QUANT_BIT_1,
+    QUANT_BIT_2,
+    QUANT_BIT_3,
+    QUANT_BIT_4,
+    QUANT_BIT_5,
+    QUANT_BIT_6,
+    QUANT_BIT_8,
+    QUANT_BIT_16,
+    QUANT_FAMILY_IQ,
+    QUANT_FAMILY_Q,
+    QUANT_MOD1,
+    QUANT_MOD2,
+    QUANT_NEUTRAL,
+    QUANT_UNDERSCORE,
+    TITLE,
+    WHITE,
+    align_cell,
+    ellipsize,
+    item_text,
+    segment_width,
+    val,
+    wrap_item,
+    wrapped,
+)
+
+
+def history_label(row):
+    p = row["protocol"]
+    prefix = "*manual " if row["source"] == "manual" else ""
+    label = f"{prefix}{row['kind']} / {val(p['mode'])}"
+    if row.get("project"):
+        label = f"{val(p['mode'])} / {row['current']['run_id']}"
+    carveout = (p.get("flags") or {}).get("carveout")
+    if carveout in ("default", "gdn", "gqa", "both"):
+        label += f" / {carveout}"
+    if not row.get("project"):
+        label += f" / {row['current']['run_id']}"
+    running = bool(row.get("partial") or (row.get("current") or {}).get("status") == "running")
+    if row["diagnostic"]:
+        label += f" / {row['source_path'].rsplit('/', 1)[-1]}"
+    elif not row["comparable"] and row["source"] != "manual" and not running:
+        label += " / incompatible protocol"
+    if row["source"] == "legacy":
+        label += " / legacy"
+    if running:
+        label += tr(" / running · partial data")
+    return label
+
+
+MODEL_SIZE = re.compile(r"(?<![a-z0-9])(a?)(\d+(?:\.\d+)?)(b)(?=$|[-_.])", re.I)
+
+
+def model_segments(model):
+    segments = []
+    pos = 0
+    for match in MODEL_SIZE.finditer(model):
+        number, suffix = match[2], match[3]
+        segments.extend([(model[pos : match.start(2)], WHITE), (number, GOOD), (suffix, BLUE)])
+        pos = match.end()
+    segments.append((model[pos:], MODIFIER if pos else WHITE))
+    return [(txt, color) for txt, color in segments if txt]
+
+
+QUANT_PREFIX_COLOR = MODIFIER
+QUANT_BODY_COLOR = QUANT_NEUTRAL
+QUANT_SUFFIX_COLOR = QUANT_MOD1
+
+ROLE_STYLES = {
+    "recipe": MODIFIER,
+    "family_q": QUANT_FAMILY_Q,
+    "family_iq": QUANT_FAMILY_IQ,
+    "bits_1": QUANT_BIT_1,
+    "bits_2": QUANT_BIT_2,
+    "bits_3": QUANT_BIT_3,
+    "bits_4": QUANT_BIT_4,
+    "bits_5": QUANT_BIT_5,
+    "bits_6": QUANT_BIT_6,
+    "bits_8": QUANT_BIT_8,
+    "bits_16": QUANT_BIT_16,
+    "mod1": QUANT_MOD1,
+    "mod2": QUANT_MOD2,
+    "underscore": QUANT_UNDERSCORE,
+    "neutral": QUANT_NEUTRAL,
+}
+
+
+def role_style(role):
+    """Map a quant grammar role to a render style."""
+    return ROLE_STYLES.get(role, QUANT_NEUTRAL)
+
+
+def quant_segments(quant, color=None):
+    """Render quant tokens with role-based styles (or one override color)."""
+    if color is not None:
+        return [(quantmeta.canonical_name(val(quant)), color)]
+    return [(text, role_style(role)) for text, role in quantmeta.quant_tokens(quant)]
+
+
+def model_heading_segments(model, description, width):
+    """Model name (bright) and its description (dimmed) on one line."""
+    name = _display_model(model)
+    desc = val(description) if description else ""
+    if not desc:
+        return [(name, WHITE)]
+    sep = " · "
+    room = width - len(name) - len(sep)
+    if room <= 0:
+        return [(name, WHITE)]
+    return [(name, WHITE), (sep, DIM), (ellipsize(desc, room), DIM)]
+
+
+SPEED_COLUMNS = ("current", "prev", "base")
+SPEED_HEADERS = ("CURRENT", "Δ BASE", "PREV", "BASE")
+HISTORY_SPEEDS = ("decode_tps", "prefill_tps")
+HISTORY_SORTS = ("decode", "delta_decode", "prefill", "delta_prefill", "prompt")
+EXTRAS = (
+    ("ACCEPT", "avg_accept", "median", 1),
+    ("TTFT s", "ttft_s", "median", 1),
+    ("VRAM MiB", "vram_peak_mib", "max", 1),
+    ("RSS MiB", "host_rss_kb", "max", 1024),
+)
+WIDE_EXTRAS = EXTRAS[:2]
+
+
+def table_value(row, field, metric):
+    return (row[field] or {}).get("metrics", {}).get(metric, {}).get("best")
+
+
+def speed_delta(row, metric):
+    current = table_value(row, "current", metric)
+    base = table_value(row, "base", metric)
+    if current is None or not base:
+        return None
+    delta = (current / base - 1) * 100
+    return delta if math.isfinite(delta) else None
+
+
+def sort_history(rows, sort):
+    phase = sort.removeprefix("delta_")
+
+    def key(row):
+        if sort == "prompt":
+            value = row["protocol"]["prompt_len"]
+        elif sort.startswith("delta_"):
+            value = speed_delta(row, f"{phase}_tps")
+        else:
+            value = table_value(row, "current", f"{phase}_tps")
+        return value is not None, value or 0
+
+    return sorted(rows, key=key, reverse=True)
+
+
+def history_groups(rows, sort):
+    models: dict[Any, Any] = {}
+    for row in rows:
+        models.setdefault(row["model"], {}).setdefault(row["quant"], []).append(row)
+    for model, quants in sorted(models.items(), key=lambda item: val(item[0]).casefold()):
+        sizes: dict[Any, Any] = {}
+        for quant, series in quants.items():
+            recorded = [run for row in series for run in row["series"] if run.get("bpw") or run.get("pack_bytes")]
+            sizes[quant] = max(recorded, key=lambda run: (run["started_at"] or "", run["run_id"]), default={})
+        known = [size for size in sizes.values() if size]
+        # If byte sizes cover every known pack, they give a common scale
+        # when only some of those packs also report BPW.
+        by_bytes = all(size.get("pack_bytes") for size in known) and any(not size.get("bpw") for size in known)
+
+        def rank(quant, sizes=sizes, by_bytes=by_bytes):
+            size = sizes[quant]
+            if not by_bytes and size.get("bpw"):
+                return 0, size["bpw"], val(quant).casefold()
+            if size.get("pack_bytes"):
+                return 1, size["pack_bytes"], val(quant).casefold()
+            return 2, 0, val(quant).casefold()
+
+        for quant in sorted(quants, key=rank):
+            yield model, quant, bool(sizes[quant]), sort_history(quants[quant], sort)
+
+
+def peak_group(row):
+    protocol = {k: v for k, v in row["protocol"].items() if k != "ple"}
+    return row["kind"], row["model"], row["synthetic"], json.dumps(protocol, sort_keys=True)
+
+
+def history_peaks(measurements):
+    peaks: dict[Any, Any] = {}
+    for row in measurements:
+        p = row["protocol"]
+        if not row["comparable"] or p.get("ple") == "bf16":
+            continue
+        group = peak_group(row)
+        for metric in HISTORY_SPEEDS:
+            for field in SPEED_COLUMNS:
+                if (value := table_value(row, field, metric)) is not None:
+                    key = (group, metric, field)
+                    peaks[key] = max(peaks.get(key, value), value)
+    return peaks
+
+
+def speed_cells(row, metric, peaks):
+    group = peak_group(row)
+    result = []
+    for field in SPEED_COLUMNS:
+        value = table_value(row, field, metric)
+        winner = (
+            row["comparable"]
+            and value is not None
+            and row["protocol"].get("ple") != "bf16"
+            and value == peaks.get((group, metric, field))
+        )
+        result.append([(f"{value:.1f}" if value is not None else "-", GOOD if winner else WHITE)])
+    delta = speed_delta(row, metric)
+    if delta is None:
+        change = [("n/a", DIM)]
+    else:
+        shown = round(delta, 1)
+        text = f"{shown:+.1f}%" if shown else "0.0%"
+        color = GOOD if shown > 0 else DOWN if shown < 0 else DIM
+        change = [(text, color)]
+        # The BASE run often ran a different mode/KV (legacy bases), which
+        # makes a bare delta misleading -- name it next to the number.
+        bp = (row.get("base") or {}).get("protocol") or row["protocol"]
+        change.append((f" {val(bp.get('mode'))}/{val(bp.get('kv'))}", DIM))
+    result.insert(1, change)
+    return result
+
+
+def layout_line(cells, widths, first_numeric, boundaries=()):
+    boundaries = set(boundaries)
+    result = []
+    for i, (cell, width) in enumerate(zip(cells, widths, strict=False)):
+        if i:
+            result.append((" │ ", DIM) if i in boundaries else ("  ", WHITE))
+        result.extend(align_cell(cell, width, i >= first_numeric))
+    return result
+
+
+def _wrapped_rows(text, width, color=TITLE):
+    return [[(t, c)] for t, c in wrapped(text, width, color)]
+
+
+def _history_intro(
+    history,
+    width,
+    extra,
+    sort,
+    base_only,
+    measurements,
+    *,
+    prompt_min=2000,
+    changed_only=False,
+    show_legacy=False,
+):
+    rows = []
+    title = "ADDITIONAL METRICS" if extra else "tok/s"
+    sort_label = sort.replace("delta_", "Δ ").upper()
+    filter_label = "BASE ONLY" if base_only else "all quants"
+    rows += _wrapped_rows(
+        tr(
+            "INFERENCE HISTORY / DETAILED / {title} / sort: {sort} / filter: {filter}",
+            title=title,
+            sort=sort_label,
+            filter=filter_label,
+        ),
+        width,
+    )
+    rows += _wrapped_rows(
+        f"FILTERS: prompt≥{prompt_min} · changes: {'only' if changed_only else 'all'} · "
+        f"legacy/incompatible: {'shown' if show_legacy else 'hidden'} · repeats: collapsed (Enter)",
+        width,
+        DIM,
+    )
+    if run_id := history.get("selected_run"):
+        rows += _wrapped_rows(f"Run {run_id}", width, BAND)
+    if history.get("view") == "project":
+        rows += _wrapped_rows("CURRENT = best real decode   BASE = first run for model + prompt + quant", width, DIM)
+        rows += _wrapped_rows(
+            "PREV = completed greedy run immediately before CURRENT   j/k select   Enter runs", width, DIM
+        )
+    else:
+        rows += _wrapped_rows(
+            "BASE = best in the first completed run in this series   n/a = delta unavailable", width, DIM
+        )
+        rows += _wrapped_rows(
+            "PREV = previous completed run with the same model, quant, prompt, mode, kind and protocol",
+            width,
+            DIM,
+        )
+        rows += _wrapped_rows("- in PREV = no earlier compatible value for this metric", width, DIM)
+        if measurements and not any(row["prev"] for row in measurements):
+            rows += _wrapped_rows("Each displayed series has one compatible run so far.", width, DIM)
+    rows += _wrapped_rows("SYN = synthetic (dim)    *manual = documentation    gate = Gate A", width, DIM)
+    rows += _wrapped_rows(
+        tr("Legend: PROMPT SIZE = input prompt tokens; mode/KV after Δ BASE belongs to BASE."), width, DIM
+    )
+    rows += _wrapped_rows("b: " + BASE_FILTER_LEGEND, width, DIM)
+    if history.get("view") == "project":
+        rows += _wrapped_rows(
+            "Project baselines may span modes and KV. --protocol-series compares exact protocols.", width, DIM
+        )
+        if not history.get("synthetic_included"):
+            rows += _wrapped_rows("--hide-synthetic: synthetic rows hidden.", width, DIM)
+    else:
+        rows += _wrapped_rows(
+            "Greedy compatible measurements only for BASE, PREV and green max (excluding BF16 PLE)", width, DIM
+        )
+    if not measurements and history.get("view") == "project":
+        message = (
+            "No base-quant measurements match these filters."
+            if base_only
+            else "No measured real runs match these filters."
+        )
+        rows += _wrapped_rows(message, width, DIM)
+    return rows
+
+
+def _legacy_or_incompatible(row):
+    current = row.get("current") or {}
+    running = bool(row.get("partial") or current.get("status") == "running")
+    if row.get("source") == "legacy":
+        return True
+    return not row.get("comparable") and not running and row.get("source") != "manual"
+
+
+def _detailed_filter_rows(rows, *, prompt_min, changed_only, show_legacy):
+    result = []
+    for row in rows:
+        prompt_len = (row.get("protocol") or {}).get("prompt_len") or 0
+        if prompt_min and prompt_len < prompt_min:
+            continue
+        if not show_legacy and _legacy_or_incompatible(row):
+            continue
+        if changed_only:
+            deltas = [speed_delta(row, metric) for metric in HISTORY_SPEEDS]
+            if not any(delta is not None and abs(delta) > 1e-9 for delta in deltas):
+                continue
+        result.append(row)
+    return result
+
+
+def _detailed_source_rows(history, sort, base_only, prompt_min, changed_only, show_legacy):
+    source_rows = history.get("rows", [])
+    if base_only:
+        source_rows = filter_base_rows(source_rows)
+    source_rows = _detailed_filter_rows(
+        source_rows,
+        prompt_min=prompt_min,
+        changed_only=changed_only,
+        show_legacy=show_legacy,
+    )
+    return list(history_groups(source_rows, sort))
+
+
+def _groups_and_measurements(
+    history, sort, base_only, prompt_min=0, changed_only=False, show_legacy=True
+):
+    groups = _detailed_source_rows(history, sort, base_only, prompt_min, changed_only, show_legacy)
+    measurements = [row for _, _, _, series in groups for row in series]
+    sizes = {(model, quant): known for model, quant, known, _ in groups}
+    model_has_sizes: dict[Any, bool] = {}
+    for model, _quant, known, _series in groups:
+        model_has_sizes[model] = model_has_sizes.get(model, False) or known
+    return groups, measurements, sizes, model_has_sizes
+
+
+def _repeat_signature(row):
+    signature = {
+        "model": row.get("model"),
+        "quant": row.get("quant"),
+        "kind": row.get("kind"),
+        "protocol": row.get("protocol"),
+        "synthetic": row.get("synthetic"),
+        "diagnostic": row.get("diagnostic"),
+        "source": row.get("source"),
+        "comparable": row.get("comparable"),
+        "project": row.get("project"),
+    }
+    return "repeat:" + json.dumps(signature, sort_keys=True, separators=(",", ":"))
+
+
+def _collapse_entries(measurements):
+    entries = []
+    by_signature: dict[Any, Any] = {}
+    for row in measurements:
+        signature = _repeat_signature(row)
+        entry = by_signature.get(signature)
+        if entry is None:
+            entry = {"key": signature, "rows": []}
+            by_signature[signature] = entry
+            entries.append(entry)
+        entry["rows"].append(row)
+    return entries
+
+
+def _detailed_display_items(measurements, selected, expanded):
+    items = []
+    for entry in _collapse_entries(measurements):
+        rows = entry["rows"]
+        key = entry["key"]
+        if len(rows) > 1:
+            if key in expanded:
+                for index, row in enumerate(rows):
+                    prefix = "▾ " if index == 0 and key == selected else ""
+                    items.append(
+                        dict(row=row, key=key, label=prefix + history_label(row), series_key=None)
+                    )
+            else:
+                marker = "▸ " if key == selected else " "
+                items.append(
+                    dict(
+                        row=rows[0],
+                        key=key,
+                        label=f"{marker}{history_label(rows[0])} ×{len(rows)}",
+                        series_key=None,
+                    )
+                )
+            continue
+        row = rows[0]
+        group_key = row.get("group_key")
+        label = history_label(row)
+        if group_key:
+            marker = ("▾" if group_key in expanded else "▸") if group_key == selected else " "
+            items.append(
+                dict(row=row, key=group_key, label=f"{marker} {label}", series_key=group_key)
+            )
+        else:
+            items.append(dict(row=row, key=None, label=label, series_key=None))
+    return items
+
+
+def detailed_row_keys(
+    history,
+    sort="decode",
+    *,
+    base_only=False,
+    prompt_min=2000,
+    changed_only=False,
+    show_legacy=False,
+):
+    groups = _detailed_source_rows(history, sort, base_only, prompt_min, changed_only, show_legacy)
+    measurements = [row for _, _, _, series in groups for row in series]
+    keys = []
+    for entry in _collapse_entries(measurements):
+        if len(entry["rows"]) > 1:
+            keys.append(entry["key"])
+        elif group_key := entry["rows"][0].get("group_key"):
+            keys.append(group_key)
+    return keys
+
+
+def _metric_cell(row, metric, field, scale=1):
+    value = row["current"]["metrics"].get(metric, {}).get(field)
+    return [(f"{value / scale:.3f}" if value is not None else "-", WHITE)]
+
+
+def _history_speed_groups(sort):
+    group_colors = {"decode": BLUE, "prefill": MODIFIER, "metrics": ACCENT}
+    speed_groups = []
+    for phase in ("decode", "prefill"):
+        arrow = "▼ " if sort == phase else ""
+        group_title = f"{phase.upper()} {arrow}tok/s"
+        headings = list(SPEED_HEADERS)
+        if sort == f"delta_{phase}":
+            headings[1] += " ▼"
+        speed_groups.append((phase, group_title, group_colors[phase], headings))
+    prompt_header = "PROMPT SIZE ▼" if sort == "prompt" else "PROMPT SIZE"
+    return prompt_header, speed_groups, group_colors
+
+
+def _build_history_table(measurements, extra, peaks, prompt_header, speed_groups, syn_col, wide_extra):
+    header = [prompt_header]
+    if syn_col:
+        header.append("SYN")
+    if extra:
+        header.extend(label for label, *_ in EXTRAS)
+    else:
+        header.extend(label for _, _, _, headings in speed_groups for label in headings)
+        if wide_extra:
+            header.extend(label for label, *_ in WIDE_EXTRAS)
+    table_rows = []
+    for row in measurements:
+        prompt = [(val(row["protocol"]["prompt_len"]), GOOD)]
+        if extra:
+            values = [_metric_cell(row, metric, field, scale) for _, metric, field, scale in EXTRAS]
+        else:
+            values = [cell for metric in HISTORY_SPEEDS for cell in speed_cells(row, metric, peaks)]
+            if wide_extra:
+                values.extend(_metric_cell(row, metric, field, scale) for _, metric, field, scale in WIDE_EXTRAS)
+        cells_row = [prompt]
+        if syn_col:
+            cells_row.append([("SYN", DIM)] if row["synthetic"] else [("", NORMAL)])
+        cells_row.extend(values)
+        table_rows.append(cells_row)
+    widths = [max([len(label)] + [segment_width(row[i]) for row in table_rows]) for i, label in enumerate(header)]
+    boundary_count = 1 if extra else (3 if wide_extra else 2)
+    need = sum(widths) + 2 * (len(widths) - 1) + boundary_count
+    return header, table_rows, widths, need
+
+
+def _history_labels(measurements, selected, expanded):
+    labels = []
+    for row in measurements:
+        label = history_label(row)
+        if key := row.get("group_key"):
+            marker = ("▾" if key in expanded else "▸") if key == selected else " "
+            label = f"{marker} {label}"
+        labels.append(label)
+    return labels
+
+
+def _zone_header_rows(widths, zones, colors):
+    title_segs, rule_segs = [], []
+    for zi, (zone_title, color, start, end) in enumerate(zones):
+        if zi:
+            title_segs.append((" │ ", DIM))
+            rule_segs.append((" │ ", DIM))
+        count = end - start
+        span = (sum(widths[start:end]) + 2 * (count - 1)) if count > 0 else 0
+        if zone_title and span > 0:
+            text = zone_title if len(zone_title) <= span else zone_title[:span]
+            title_segs.append((text.center(span), color))
+            rule_segs.append(("─" * span, color))
+        else:
+            title_segs.append((" " * max(0, span), WHITE))
+            rule_segs.append((" " * max(0, span), WHITE))
+    return title_segs, rule_segs
+
+
+def _zone_header_specs(header_len, first_numeric, extra, speed_groups, group_colors, use_wide_extra, group_size):
+    if extra:
+        return {first_numeric}, [
+            ("", WHITE, 0, first_numeric),
+            ("METRICS", group_colors["metrics"], first_numeric, header_len),
+        ]
+    boundaries = {first_numeric, first_numeric + group_size}
+    if use_wide_extra:
+        boundaries.add(first_numeric + 2 * group_size)
+    zones = [("", WHITE, 0, first_numeric)]
+    for index, (_phase, title, color, _headings) in enumerate(speed_groups):
+        start = first_numeric + index * group_size
+        zones.append((title, color, start, start + group_size))
+    if use_wide_extra:
+        zones.append(("METRICS", group_colors["metrics"], first_numeric + 2 * group_size, header_len))
+    return boundaries, zones
+
+
+def _history_layout(
+    measurements, extra, peaks, prompt_header, speed_groups, group_colors, syn_col, width, labels=None
+):
+    group_size = len(SPEED_HEADERS)
+    use_wide_extra = False
+    header, cells, widths, need = _build_history_table(
+        measurements, extra, peaks, prompt_header, speed_groups, syn_col, False
+    )
+    if not extra and width >= 180:
+        wide_header, wide_cells, wide_widths, wide_need = _build_history_table(
+            measurements, extra, peaks, prompt_header, speed_groups, syn_col, True
+        )
+        if width >= wide_need:
+            header, cells, widths, need = wide_header, wide_cells, wide_widths, wide_need
+            use_wide_extra = True
+    horizontal = width >= need
+    inline = False
+    boundaries = set()
+    header_rows = []
+    first_numeric = 0
+    if measurements and horizontal:
+        remaining = width - need
+        label_list = labels if labels is not None else _history_labels(measurements, None, ())
+        longest = max(map(len, label_list), default=0)
+        label_width = min(remaining - 2, longest)
+        if label_width >= min(12, longest):
+            header.insert(1, "RUN")
+            widths.insert(1, label_width)
+            remaining -= label_width + 2
+            inline = True
+        first_numeric = (2 if inline else 1) + (1 if syn_col else 0)
+        pad, tail = divmod(remaining, len(widths))
+        widths = [size + pad + (i >= len(widths) - tail) for i, size in enumerate(widths)]
+        boundaries, zones = _zone_header_specs(
+            len(header), first_numeric, extra, speed_groups, group_colors, use_wide_extra, group_size
+        )
+        title_segs, rule_segs = _zone_header_rows(widths, zones, group_colors)
+        header_rows = [
+            title_segs,
+            rule_segs,
+            layout_line([[(label, TITLE)] for label in header], widths, first_numeric, boundaries),
+        ]
+    return dict(
+        horizontal=horizontal,
+        inline=inline,
+        first_numeric=first_numeric,
+        widths=widths,
+        boundaries=boundaries,
+        header_rows=header_rows,
+        cells=cells,
+        use_wide_extra=use_wide_extra,
+    )
+
+
+def _group_heading_rows(group, previous_group, sizes, model_has_sizes, width):
+    if group == previous_group:
+        return []
+    rows = []
+    if previous_group is None or group[0] != previous_group[0]:
+        rows.extend(wrap_item(model_segments(val(group[0])), width))
+    quant_header = [("  ", WHITE), (val(group[1]).upper() if group[1] else "-", WHITE)]
+    if not sizes[group] and model_has_sizes.get(group[0]):
+        quant_header.append(("  (size unknown)", DIM))
+    rows.extend(wrap_item(quant_header, width))
+    return rows
+
+
+def _vertical_table_rows(table, prompt_header, speed_groups, group_size, syn_col, extra, group_colors, width):
+    rows = []
+    syn_offset = 1 if syn_col else 0
+    rows.append([(f"  {prompt_header} ", TITLE), *table[0]])
+    if extra:
+        rows.append([("  METRICS", group_colors["metrics"])])
+        for (title, *_), value in zip(EXTRAS, table[1 + syn_offset :], strict=False):
+            rows.append([(f"  {title} ", TITLE), *value])
+        return rows
+    for index, (_phase, title, color, headings) in enumerate(speed_groups):
+        offset = 1 + syn_offset + index * group_size
+        values = table[offset : offset + group_size]
+        head = [(f"  {title} ", color)]
+        for name, value in zip(headings, values, strict=False):
+            head.extend([("  " + name + " ", TITLE), *value])
+        if segment_width(head) <= width:
+            rows.append(head)
+        else:
+            rows.append([(f"  {title}", color)])
+            for name, value in zip(headings, values, strict=False):
+                rows.append([(f"    {name} ", TITLE), *value])
+    return rows
+
+
+def _history_error_rows(history, sort, width):
+    rows = _wrapped_rows(f"INFERENCE HISTORY / {sort.upper()}", width)
+    return rows + _wrapped_rows(history.get("error", ""), width, BAD)
+
+
+def _history_runs_rows(history, width):
+    if not (history.get("runs") and history.get("view") != "project"):
+        return []
+    rows = _wrapped_rows("RUNS", width)
+    for run in history["runs"]:
+        rows += _wrapped_rows(f"{run['run_id']}  {run['kind']}  {run['status']}", width, DIM)
+    return rows
+
+
+def _series_graph(series):
+    marks = "._-:^=#"
+    lo, hi = min(series), max(series)
+    return "".join(
+        marks[round((len(marks) - 1) * (point - lo) / (hi - lo)) if hi > lo else 3] for point in series[-24:]
+    )
+
+
+def _protocol_detail_line(row):
+    p = row["protocol"]
+    extra_proto = ""
+    if p.get("placement"):
+        extra_proto += f" / placement {p['placement']}"
+    if p.get("task_type"):
+        extra_proto += f" / task {p['task_type']}"
+    if p.get("prompt_id"):
+        extra_proto += f" / prompt {p['prompt_id']}"
+    return (
+        f"  temp {val(p.get('temp'))} / kv {val(p['kv'])} / seq {val(p['max_seq'])} / UVA {val(p['embed_uva'])}"
+        f" / PLE {val(p['ple'])}{extra_proto} / commit {val(p['commit'])[:12]} / "
+        f"binary {val(p['binary_sha'])[:12]}",
+        DIM,
+    )
+
+
+def _row_aux_lines(row, details, expanded, key, shown_label=None, label=None):
+    lines = []
+    for attempt in row.get("live") or []:
+        if attempt["run_id"] == row["current"]["run_id"]:
+            continue
+        rates = [attempt.get("metrics", {}).get(metric, {}).get("best") for metric in HISTORY_SPEEDS]
+        decode, prefill = (f"{n:.1f}" if n is not None else "-" for n in rates)
+        proto = attempt.get("protocol") or {}
+        lines.append(
+            (
+                tr(
+                    "  running  {run_id}  {mode}/{kv}  decode {decode}  prefill {prefill}  (partial data)",
+                    run_id=attempt["run_id"],
+                    mode=val(proto.get("mode")),
+                    kv=val(proto.get("kv")),
+                    decode=decode,
+                    prefill=prefill,
+                ),
+                ACCENT,
+            )
+        )
+    if compared := row["comparison"]:
+        stats = compared["metrics"]
+        vals = [stats.get(metric, {}).get("best") for metric in HISTORY_SPEEDS]
+        decode, prefill = (f"{n:.1f}" if n is not None else "-" for n in vals)
+        lines.append((f"  Compare {compared['run_id']} / decode {decode} / prefill {prefill}", DIM))
+    if key in expanded:
+        for attempt in row["series"]:
+            protocol = attempt["protocol"]
+            rates = [attempt["metrics"].get(metric, {}).get("best") for metric in HISTORY_SPEEDS]
+            decode, prefill = (f"{n:.1f}" if n is not None else "-" for n in rates)
+            date = (attempt["started_at"] or "-").replace("T", " ")[:16]
+            pl = f" [{protocol['placement']}]" if protocol.get("placement") else ""
+            running = tr("  running · partial") if attempt.get("status") == "running" else ""
+            lines.append(
+                (
+                    f"  {date}  {val(protocol['mode'])}/{val(protocol['kv'])}{pl}  {attempt['run_id']}"
+                    f"  decode {decode}  prefill {prefill}{running}",
+                    ACCENT if attempt == row["current"] else DIM,
+                )
+            )
+    if details:
+        if shown_label != label:
+            lines.append((label, DIM))
+        lines.extend(_detail_lines(row))
+    return lines
+
+
+def _detail_lines(row):
+    lines = [(f"  {row['source']} / {path}", DIM) for path in row["current"]["source_paths"]]
+    for name, metric in zip(("decode", "prefill"), HISTORY_SPEEDS, strict=False):
+        c = row["current"]["metrics"].get(metric)
+        if not c:
+            continue
+        if len(row["current"]["source_paths"]) > 1:
+            lines.extend((f"  {name} best / {path}", DIM) for path in c["source_paths"])
+        series = [point["metrics"][metric]["best"] for point in row["series"] if metric in point["metrics"]]
+        graph = _series_graph(series)
+        lines.append(
+            (
+                f"  {name} {graph}  n={c['repeats']}  median {c['median']:.1f} range {c['min']:.1f}-{c['max']:.1f}",
+                WHITE,
+            )
+        )
+    lines.append(_protocol_detail_line(row))
+    if row.get("project"):
+        for field in ("base", "prev"):
+            if reference := row[field]:
+                rp = reference["protocol"]
+                lines.append((f"  {field.upper()} {reference['run_id']} / {rp['mode']} / KV {rp['kv']}", DIM))
+    return lines
+
+
+HISTORY_PLES = ("iq4_nl", "bf16", "q8_0", "f16", "all")
+SUMMARY_FIXED_BUCKETS = ("PANEL", "2K", "4K", "32K")
+SUMMARY_ENGINES = ("llama.cpp", "Strata", "Maya")
+
+
+def _normalize_ple(ple):
+    text = ple.lower() if isinstance(ple, str) else ""
+    return text if text in HISTORY_PLES else "iq4_nl"
+
+
+def _summary_decode_cells(stats):
+    if not stats:
+        return ([( "·", DIM)], [("·", DIM)], [("·", DIM)])
+    if stats.get("mixed"):
+        return ([("mixed", DOWN)], [("mixed", DOWN)], [("mixed", DOWN)])
+    if stats.get("pending"):
+        previous = stats.get("previous")
+        start = [(f"{previous:.1f}", DIM)] if previous is not None else [("—", DIM)]
+        return (start, [("…", DIM)], [("—", DIM)])
+    now = stats.get("now")
+    if now is None:
+        return ([( "·", DIM)], [("·", DIM)], [("·", DIM)])
+    if stats.get("single") or stats.get("delta") is None or stats.get("start") is None:
+        return ([("—", DIM)], [(f"{now:.1f}", WHITE)], [("—", DIM)])
+    start = stats.get("start")
+    shown = round(stats["delta"], 1)
+    text = f"{shown:+.1f}%" if shown else "0.0%"
+    color = GOOD if shown > 0 else DOWN if shown < 0 else DIM
+    return ([(f"{start:.1f}", WHITE)], [(f"{now:.1f}", WHITE)], [(text, color)])
+
+
+def _summary_metric_cell(row, key, fmt, mode):
+    if row is None:
+        return [("·", DIM)]
+    if row.get("mixed"):
+        return [("mixed", DOWN)]
+    pending = (row.get(f"{key}_pending") or {}).get(mode)
+    previous = (row.get(f"{key}_previous") or {}).get(mode)
+    value = (row.get(key) or {}).get(mode)
+    if pending:
+        if previous is not None:
+            return [(fmt.format(previous) + " → …", DIM)]
+        return [("…", DIM)]
+    return [(fmt.format(value), WHITE)] if value is not None else [("·", DIM)]
+
+
+def _display_model(model):
+    text = val(model)
+    names = getattr(runtime.profile(), "MODEL_NAMES", {})
+    return names.get(text.lower(), text) if isinstance(names, dict) else text
+
+
+def bucket_segments(bucket):
+    """Split numeric buckets such as 2K/4K/32K into a muted K suffix."""
+    text = val(bucket)
+    match = re.fullmatch(r"(\d+)(K)", text)
+    if match:
+        return [(match[1], TITLE), (match[2], DIM)]
+    return [(text, TITLE)]
+
+
+def _main_metric(values, metric):
+    value = (values or {}).get(metric)
+    if value is None:
+        return "·"
+    text = f"{value:.1f}"
+    if (values or {}).get("source") == "README":
+        text += tr(" (README, not in summary)")
+    return text
+
+
+def _summary_main_line(main):
+    llama = main.get("llama") or {}
+    nospec = main.get("nospec") or {}
+    dflash2 = main.get("dflash2") or {}
+    multiplier = ""
+    nospec_decode = nospec.get("decode")
+    dflash_decode = dflash2.get("decode")
+    if nospec_decode is not None and dflash_decode is not None and nospec_decode:
+        multiplier = tr(" (×{ratio:.2f} vs nospec)", ratio=dflash_decode / nospec_decode)
+    return tr(
+        "Reference {quant}, {bucket}:  decode  llama.cpp {ld} │ nospec {nd} │ dflash2 {dd}{mult}"
+        "   prefill  llama.cpp {lp} │ nospec {np} │ dflash2 {dp}",
+        quant=val(main.get("quant")),
+        bucket=val(main.get("bucket") or "PANEL"),
+        ld=_main_metric(llama, "decode"),
+        nd=_main_metric(nospec, "decode"),
+        dd=_main_metric(dflash2, "decode"),
+        mult=multiplier,
+        lp=_main_metric(llama, "prefill"),
+        np=_main_metric(nospec, "prefill"),
+        dp=_main_metric(dflash2, "prefill"),
+    )
+
+
+def _summary_pending_row(config, ple):
+    meta = quantmeta.classify(config.get("quant"))
+    active_modes = set(config.get("modes") or ())
+    return dict(
+        model=meta["model"],
+        quant=config.get("quant"),
+        quant_key=config.get("quant_key"),
+        recipe=meta["recipe"],
+        author=meta["author"],
+        ple=ple,
+        placement=config.get("placement", "?"),
+        placement_group=config.get("placement_group", "hot"),
+        bucket=config.get("bucket", "?"),
+        synthetic=False,
+        running=True,
+        nospec={"pending": True, "previous": None, "single": False} if "nospec" in active_modes else None,
+        dflash2={"pending": True, "previous": None, "single": False} if "dflash2" in active_modes else None,
+        prefill=dict.fromkeys(("nospec", "dflash2")),
+        prefill_pending={mode: mode in active_modes for mode in ("nospec", "dflash2")},
+        prefill_previous=dict.fromkeys(("nospec", "dflash2")),
+        accept={"dflash2": None},
+        accept_pending={"dflash2": "dflash2" in active_modes},
+        accept_previous={"dflash2": None},
+    )
+
+
+def _summary_entities(data, ple, base_only):
+    all_rows = list(data.get("rows") or [])
+    grid = list(data.get("grid") or [])
+    pending_rows = []
+    if ple != "all":
+        existing = {
+            (
+                row.get("model"),
+                row.get("quant_key"),
+                row.get("ple"),
+                row.get("placement_group"),
+                row.get("bucket"),
+            )
+            for row in all_rows
+        }
+        for config in data.get("running_configs") or []:
+            if ple not in (config.get("ples") or ()):
+                continue
+            pending_key = (
+                config.get("model"),
+                config.get("quant_key"),
+                ple,
+                config.get("placement_group"),
+                config.get("bucket"),
+            )
+            if pending_key in existing:
+                continue
+            pending_rows.append(_summary_pending_row(config, ple))
+            existing.add(pending_key)
+    flat = all_rows + pending_rows
+    if not grid:
+        grid.extend(
+            dict(
+                model=row.get("model"),
+                quant=row.get("quant"),
+                quant_key=row.get("quant_key"),
+                recipe=row.get("recipe"),
+                author=row.get("author"),
+                placement=row.get("placement"),
+                placement_group=row.get("placement_group", "hot"),
+                ples=[row.get("ple")],
+            )
+            for row in flat
+        )
+    grouped_grid = {}
+    for entity in grid:
+        group = entity.get("placement_group") or (
+            "1gpu+ram" if entity.get("placement") == "1gpu+ram" else "hot"
+        )
+        grid_key = (entity.get("model"), entity.get("quant_key"), group)
+        if grid_key not in grouped_grid:
+            grouped_grid[grid_key] = dict(
+                entity,
+                placement_group=group,
+                ples=set(entity.get("ples") or []),
+                placements=set(),
+            )
+        if entity.get("placement") not in (None, "mixed"):
+            grouped_grid[grid_key]["placements"].add(entity.get("placement"))
+        grouped_grid[grid_key]["ples"].update(entity.get("ples") or [])
+    entities = []
+    for (model, quant_key, placement_group), entity in grouped_grid.items():
+        chosen_ples: list[Any]
+        if ple == "all":
+            ple_values = set(entity["ples"])
+            ple_values.update(
+                row.get("ple")
+                for row in flat
+                if row.get("model") == model
+                and row.get("quant_key") == quant_key
+                and row.get("placement_group") == placement_group
+            )
+            ordered = [value for value in HISTORY_PLES if value in ple_values]
+            chosen_ples = ordered or [HISTORY_PLES[0]]
+        else:
+            chosen_ples = [ple]
+        for chosen_ple in chosen_ples:
+            if base_only and not filter_base_rows(
+                [dict(model=model, quant=entity.get("quant"), quant_key=quant_key)]
+            ):
+                continue
+            buckets = {}
+            row_placements = set()
+            row_mixed = False
+            for bucket in SUMMARY_FIXED_BUCKETS:
+                row = next(
+                    (
+                        candidate
+                        for candidate in flat
+                        if candidate.get("model") == model
+                        and candidate.get("quant_key") == quant_key
+                        and candidate.get("ple") == chosen_ple
+                        and candidate.get("placement_group", "hot") == placement_group
+                        and candidate.get("bucket") == bucket
+                    ),
+                    None,
+                )
+                buckets[bucket] = row
+                if row is not None:
+                    if row.get("mixed"):
+                        row_mixed = True
+                    elif row.get("placement") not in (None, "mixed"):
+                        row_placements.add(row.get("placement"))
+            if row_mixed or len(row_placements) > 1:
+                placement = "mixed"
+            elif row_placements:
+                placement = next(iter(row_placements))
+            else:
+                grid_placements = set(entity["placements"])
+                placement = (
+                    next(iter(grid_placements))
+                    if len(grid_placements) == 1
+                    else entity.get("placement") or "mixed"
+                )
+            entities.append(
+                dict(
+                    model=model,
+                    quant=entity.get("quant"),
+                    quant_key=quant_key,
+                    recipe=entity.get("recipe"),
+                    author=entity.get("author"),
+                    ple=chosen_ple,
+                    placement=placement,
+                    placement_group=placement_group,
+                    buckets=buckets,
+                    has_data=any(bucket_row is not None for bucket_row in buckets.values()),
+                )
+            )
+    ple_rank = {value: index for index, value in enumerate(HISTORY_PLES)}
+    placement_rank = {"1gpu": 0, "1gpu+ram": 1, "?": 2}
+    entities.sort(
+        key=lambda entity: (
+            val(entity.get("model")).casefold(),
+            quantmeta.recipe_rank(entity.get("recipe")),
+            val(entity.get("quant")).casefold(),
+            ple_rank.get(val(entity.get("ple")), 9),
+            placement_rank.get(val(entity.get("placement")), 9),
+            val(entity.get("placement")),
+        )
+    )
+    return entities, ple == "all"
+
+
+HELP_SECTIONS = (
+    (
+        "QUANT NOTATION",
+        (
+            "Qn = average bits per weight",
+            "_0 = plain legacy block quant (scale only per block)",
+            "_1 = scale + bias",
+            "K = k-quant (superblocks with nested scales)",
+            "S/M/L/XL = small/medium/large/extra-large — which tensors get more bits",
+            "IQ = i-quant (importance matrix/lattice quant, more accurate at low bits)",
+            "XXS/XS = extra-extra-small/extra-small size variants",
+            "UD = Unsloth Dynamic (different bitness per layer)",
+            "GSQ-RCO = base Qwen4-35B-A3B quant by ISTA-DASLab (not a fine-tune)",
+            "CYBER = sergiogmn fine-tune on top of Qwen4-35B-A3B",
+            "base = base Qwen4-35B-A3B quants (base-q6/base-q8_0; GGUF quantized_by=Unsloth)",
+            "BF16/F16 = no quantization",
+            "PLE = per-layer embeddings table format",
+        ),
+    ),
+    (
+        "COLUMNS AND SYMBOLS",
+        (
+            "DECODE = generation speed tok/s (nospec — no speculative decoding, dflash2 — with DFlash2)",
+            "PREFILL = prompt processing speed tok/s (separate nospec/dflash2)",
+            "ACCEPT = average accepted tokens per speculation step (dflash2 only; nospec has no accept)",
+            "PLACE = 1gpu (fully on one card) / 1gpu+ram (offload to RAM) / ? (unknown) / mixed (mixed)",
+            "BUCKET = PANEL (whole Spec-Bench panel, ratio-of-sums median); 2K/4K/32K — "
+            "future real long prompts ~2048/~4096/~32768 (32 new tokens); "
+            "control 2048×32 of the matrix is synthetic, not in summary and shown in detailed (v)",
+            "START / NOW / Δ% = first and last other comparable run and now/start − 1; — = one run",
+            "COMPARISON = decode tok/s of llama.cpp / Strata / Maya engines for the same bucket/PANEL and quant; "
+            "currently only llama.cpp is filled from real history",
+            "REFERENCE = reference decode/prefill summary line for the profile quant; "
+            "PANEL = Spec-Bench panel (14 prompts, up to 128 new tokens, median over repeats, ratio-of-sums)",
+            "· = no measurement; — = one comparable run / no Δ; ≈ = different quant, approximate comparison; "
+            "? = unknown; mixed = mixed placement; … = running has not measured yet",
+            "Summary uses real Spec-Bench measurements only; synthetic stays in detailed mode (v); "
+            "legacy/incompatible are excluded",
+            "b: " + BASE_FILTER_LEGEND,
+        ),
+    ),
+    (
+        "KEY BINDINGS",
+        (
+            "? / h — help; Esc / ? / h / q — close help",
+            "v — summary/detailed; e — PLE (iq4_nl/bf16/q8_0/f16/all); b — base-only",
+            "p — prompt≥ (0/2000/4096); c — changes only; l — legacy/incompatible; s — sort",
+            "Tab — metrics; i — details; j/k — selection; Enter — expand series/repeats",
+            "1..5 — sections; ←/→ — sections; ↑/↓/PgUp/PgDn/Home — scroll; q — quit",
+        ),
+    ),
+)
+
+
+def help_lines(width):
+    out = []
+    for title, entries in HELP_SECTIONS:
+        out += _wrapped_rows(tr(title), width, TITLE)
+        for entry in entries:
+            out += _wrapped_rows("  " + tr(entry), width, WHITE)
+        out.append([])
+    return out[:-1] if out else out
+
+
+def _summary_intro(width, base_only, entities, main, ple_label, glossary=True):
+    out = []
+    filter_label = "BASE ONLY" if base_only else "all quants"
+    out += _wrapped_rows(
+        tr(
+            "INFERENCE HISTORY / SUMMARY / PLE: {ple} / filter: {filter}",
+            ple=ple_label,
+            filter=filter_label,
+        ),
+        width,
+    )
+    out += _wrapped_rows(tr("? — help"), width, DIM)
+    if all(key in main for key in ("llama", "nospec", "dflash2")):
+        out += _wrapped_rows(_summary_main_line(main), width, ACCENT)
+    if not entities:
+        message = (
+            "No base-quant measurements match these filters."
+            if base_only
+            else "No measurements match these filters."
+        )
+        out += _wrapped_rows(message, width, DIM)
+    return out
+
+
+def _summary_vertical_rows(entity, show_ple, width, engine_index):
+    quant = quant_segments(entity.get("quant"))
+    running = any(
+        row is not None and row.get("running") for row in entity["buckets"].values()
+    )
+    if running:
+        quant.append((" · running", DIM))
+    tags = []
+    if show_ple:
+        tags.append(entity["ple"].upper())
+    tags.append(val(entity.get("placement")))
+    quant.append((f" · {' · '.join(tags)}", DIM))
+    out = wrap_item(quant, width)
+    if not entity.get("has_data"):
+        segments = [
+            ("  · ", DIM),
+            ("ns ", DIM),
+            ("·/·/·", DIM),
+            ("  df2 ", DIM),
+            ("·/·/·", DIM),
+            ("  pre ns ", DIM),
+            ("·", DIM),
+            ("  pre df2 ", DIM),
+            ("·", DIM),
+            ("  acc df2 ", DIM),
+            ("·", DIM),
+        ]
+        for engine in SUMMARY_ENGINES:
+            segments.extend([(f"  {engine} ", DIM), ("·", DIM)])
+        out.extend(wrap_item(segments, width))
+        return out
+    for bucket in SUMMARY_FIXED_BUCKETS:
+        row = entity["buckets"][bucket]
+        ns_start, ns_now, ns_delta = _summary_decode_cells((row or {}).get("nospec"))
+        df_start, df_now, df_delta = _summary_decode_cells((row or {}).get("dflash2"))
+        segments = [("  ", TITLE), *bucket_segments(bucket), (" ", TITLE), ("ns ", DIM)]
+        for index, cell in enumerate((ns_start, ns_now, ns_delta)):
+            if index:
+                segments.append(("/", DIM))
+            segments.extend(cell)
+        segments.extend([("  df2 ", DIM)])
+        for index, cell in enumerate((df_start, df_now, df_delta)):
+            if index:
+                segments.append(("/", DIM))
+            segments.extend(cell)
+        segments.append(("  pre ns ", DIM))
+        segments.extend(_summary_metric_cell(row, "prefill", "{:.1f}", "nospec"))
+        segments.append(("  pre df2 ", DIM))
+        segments.extend(_summary_metric_cell(row, "prefill", "{:.1f}", "dflash2"))
+        segments.append(("  acc df2 ", DIM))
+        segments.extend(_summary_metric_cell(row, "accept", "{:.3f}", "dflash2"))
+        for engine in SUMMARY_ENGINES:
+            segments.append((f"  {engine} ", DIM))
+            segments.extend(
+                _summary_engine_cell(engine, entity, bucket, engine_index)
+            )
+        out.extend(wrap_item(segments, width))
+    return out
+
+
+def _summary_engine_index(engines):
+    exact: dict[Any, Any] = {}
+    approx: dict[Any, Any] = {}
+    for entry in engines:
+        engine = val(entry.get("engine"))
+        model = val(entry.get("model"))
+        quant_key = val(entry.get("quant_key"))
+        bucket = val(entry.get("bucket"))
+        exact[(engine, model, quant_key, bucket)] = entry
+        approx.setdefault((engine, model, bucket), {})[quant_key] = entry
+    return exact, approx
+
+
+def _summary_engine_cell(engine, entity, bucket, engine_index):
+    exact, approx = engine_index
+    model = val(entity.get("model"))
+    quant_key = val(entity.get("quant_key"))
+    entry = exact.get((engine, model, quant_key, val(bucket)))
+    if entry is not None:
+        return [(f"{entry['decode']:.1f}", WHITE)]
+    candidates = approx.get((engine, model, val(bucket)), {})
+    if len(candidates) == 1:
+        value = next(iter(candidates.values()))["decode"]
+        return [(f"≈{value:.1f}", DOWN)]
+    return [("·", DIM)]
+
+
+def _summary_placement_cell(placement, dim=False):
+    text = val(placement)
+    if text in ("", "-"):
+        text = "·"
+    color = DIM if dim or text != "1gpu" else WHITE
+    return [(text, color)]
+
+
+def _summary_grid_row(entity, bucket, row, show_ple, engine_index, entity_placement, *, placeholder=False):
+    cells = [quant_segments(entity.get("quant"))]
+    if show_ple:
+        cells.append([(entity["ple"].upper(), WHITE)])
+    if placeholder:
+        cells.append(_summary_placement_cell(entity.get("placement"), dim=True))
+        cells.append([("·", DIM)])
+    else:
+        placement = (
+            "mixed"
+            if row is not None and row.get("mixed")
+            else (row.get("placement") if row is not None else entity_placement)
+        )
+        cells.append(_summary_placement_cell(placement))
+        cells.append(bucket_segments(bucket))
+    ns_start, ns_now, ns_delta = _summary_decode_cells((row or {}).get("nospec"))
+    df_start, df_now, df_delta = _summary_decode_cells((row or {}).get("dflash2"))
+    cells.extend([ns_start, ns_now, ns_delta, df_start, df_now, df_delta])
+    cells.append(_summary_metric_cell(row, "prefill", "{:.1f}", "nospec"))
+    cells.append(_summary_metric_cell(row, "prefill", "{:.1f}", "dflash2"))
+    cells.append(_summary_metric_cell(row, "accept", "{:.3f}", "dflash2"))
+    engine_bucket = "·" if placeholder else bucket
+    cells.extend(_summary_engine_cell(engine, entity, engine_bucket, engine_index) for engine in SUMMARY_ENGINES)
+    return cells
+
+
+def summary_lines(history, width, *, sort="decode", base_only=False, summary_ple="iq4_nl", glossary=True):
+    data = history.get("summary") or {}
+    ple = _normalize_ple(summary_ple)
+    entities, show_ple = _summary_entities(data, ple, base_only)
+    ple_label = "ALL" if ple == "all" else ple.upper()
+    main: Any = {}
+    if ple != "all":
+        main = (data.get("main_by_ple") or {}).get(ple)
+        if main is None:
+            main = data.get("main")
+        main = main or {}
+    out = _summary_intro(width, base_only, entities, main, ple_label, glossary=glossary)
+    if not entities:
+        return out
+    engine_index = _summary_engine_index(data.get("engines") or [])
+    header = ["QUANT"]
+    if show_ple:
+        header.append("PLE")
+    header += [
+        "PLACE",
+        "BUCKET",
+        tr("START"),
+        tr("NOW"),
+        "Δ%",
+        tr("START"),
+        tr("NOW"),
+        "Δ%",
+        "ns",
+        "df2",
+        "df2",
+        *SUMMARY_ENGINES,
+    ]
+    entity_groups = []
+    table_rows = []
+    for entity in entities:
+        entity_placement = val(entity.get("placement"))
+        entity_rows = []
+        if entity.get("has_data"):
+            for bucket in SUMMARY_FIXED_BUCKETS:
+                cells = _summary_grid_row(
+                    entity,
+                    bucket,
+                    entity["buckets"][bucket],
+                    show_ple,
+                    engine_index,
+                    entity_placement,
+                )
+                entity_rows.append(cells)
+                table_rows.append(cells)
+        else:
+            cells = _summary_grid_row(
+                entity,
+                "·",
+                None,
+                show_ple,
+                engine_index,
+                entity_placement,
+                placeholder=True,
+            )
+            entity_rows.append(cells)
+            table_rows.append(cells)
+        entity_groups.append((entity, entity_rows))
+    widths = [
+        max([len(label)] + [segment_width(cells[i]) for cells in table_rows])
+        for i, label in enumerate(header)
+    ]
+    first_numeric = len(header) - (9 + len(SUMMARY_ENGINES))
+    zone_titles = ("DECODE nospec", "DECODE dflash2", "PREFILL tok/s", "ACCEPT avg", tr("COMPARISON"))
+    starts = (
+        first_numeric,
+        first_numeric + 3,
+        first_numeric + 6,
+        first_numeric + 8,
+        first_numeric + 9,
+    )
+    spans = (3, 3, 2, 1, 3)
+    for start, title, span in zip(starts, zone_titles, spans, strict=False):
+        if span == 1:
+            widths[start] = max(widths[start], len(title))
+        elif sum(widths[start : start + span]) + 2 * (span - 1) < len(title):
+            widths[start + span - 1] += len(title) - (sum(widths[start : start + span]) + 2 * (span - 1))
+    boundaries = set(starts)
+    need = sum(widths) + 2 * (len(widths) - 1) + len(boundaries)
+    if width >= need:
+        extra = width - need
+        pad, tail = divmod(extra, len(widths))
+        if extra:
+            widths = [size + pad + (i >= len(widths) - tail) for i, size in enumerate(widths)]
+        zones = [("", WHITE, 0, first_numeric)]
+        zone_colors = (BLUE, BLUE, MODIFIER, ACCENT, ACCENT)
+        for start, title, color, span in zip(starts, zone_titles, zone_colors, spans, strict=False):
+            zones.append((title, color, start, start + span))
+        title_segs, rule_segs = _zone_header_rows(widths, zones, {})
+        out.append(title_segs)
+        out.append(rule_segs)
+        out.append(layout_line([[(label, TITLE)] for label in header], widths, first_numeric, boundaries))
+        previous_model = None
+        previous_recipe = None
+        for entity, entity_rows in entity_groups:
+            model = _display_model(entity.get("model"))
+            if model != previous_model:
+                description = quantmeta.model_info(entity.get("model")).get("description", "")
+                out.append(model_heading_segments(model, description, width))
+                previous_model = model
+                previous_recipe = None
+            recipe_key = val(entity.get("recipe"))
+            if recipe_key != previous_recipe:
+                heading = quantmeta.recipe_heading(recipe_key, entity.get("author"))
+                out += _wrapped_rows(f"  {heading}", width, MODIFIER)
+                previous_recipe = recipe_key
+            for cells in entity_rows:
+                out.append(layout_line(cells, widths, first_numeric, boundaries))
+    else:
+        previous_model = None
+        previous_recipe = None
+        for entity in entities:
+            model = _display_model(entity.get("model"))
+            if model != previous_model:
+                description = quantmeta.model_info(entity.get("model")).get("description", "")
+                out.append(model_heading_segments(model, description, width))
+                previous_model = model
+                previous_recipe = None
+            recipe_key = val(entity.get("recipe"))
+            if recipe_key != previous_recipe:
+                heading = quantmeta.recipe_heading(recipe_key, entity.get("author"))
+                out += _wrapped_rows(f"  {heading}", width, MODIFIER)
+                previous_recipe = recipe_key
+            out.extend(_summary_vertical_rows(entity, show_ple, width, engine_index))
+    return out
+
+def history_lines(
+    history,
+    width,
+    details=False,
+    extra=False,
+    sort="decode",
+    *,
+    selected=None,
+    expanded=(),
+    anchors=None,
+    base_only=False,
+    summary=True,
+    prompt_min=2000,
+    changed_only=False,
+    show_legacy=False,
+    summary_ple="iq4_nl",
+    glossary=True,
+):
+    rows = []
+    if history.get("error"):
+        return _history_error_rows(history, sort, width)
+    if summary:
+        return summary_lines(
+            history, width, sort=sort, base_only=base_only, summary_ple=summary_ple, glossary=glossary
+        )
+    groups, measurements, sizes, model_has_sizes = _groups_and_measurements(
+        history,
+        sort,
+        base_only,
+        prompt_min=prompt_min,
+        changed_only=changed_only,
+        show_legacy=show_legacy,
+    )
+    rows.extend(
+        _history_intro(
+            history,
+            width,
+            extra,
+            sort,
+            base_only,
+            measurements,
+            prompt_min=prompt_min,
+            changed_only=changed_only,
+            show_legacy=show_legacy,
+        )
+    )
+    peaks = history_peaks(measurements) if not extra else {}
+    items = _detailed_display_items(measurements, selected, expanded)
+    display_rows = [item["row"] for item in items]
+    labels = [item["label"] for item in items]
+    prompt_header, speed_groups, group_colors = _history_speed_groups(sort)
+    group_size = len(SPEED_HEADERS)
+    syn_col = any(row["synthetic"] for row in display_rows)
+    layout = _history_layout(
+        display_rows, extra, peaks, prompt_header, speed_groups, group_colors, syn_col, width, labels=labels
+    )
+    if not display_rows:
+        rows += _wrapped_rows(
+            "No eligible measurements" if not base_only else "No base-quant measurements match these filters.",
+            width,
+            DIM,
+        )
+    else:
+        rows.extend(layout["header_rows"])
+    previous_group = None
+    for item, label, table in zip(items, labels, layout["cells"], strict=False):
+        row = item["row"]
+        group = row["model"], row["quant"]
+        rows.extend(_group_heading_rows(group, previous_group, sizes, model_has_sizes, width))
+        previous_group = group
+        key = item["key"]
+        if key and anchors is not None:
+            anchors.setdefault(key, len(rows))
+        shown_label = ellipsize(label, layout["widths"][1] if layout["inline"] else width)
+        if layout["horizontal"]:
+            table[0] = align_cell(table[0], layout["widths"][0], right=True)
+            if layout["inline"]:
+                table = [table[0], [(shown_label, DIM)], *table[1:]]
+            rows.append(layout_line(table, layout["widths"], layout["first_numeric"], layout["boundaries"]))
+        else:
+            rows.extend(
+                _vertical_table_rows(
+                    table,
+                    prompt_header,
+                    speed_groups,
+                    group_size,
+                    syn_col,
+                    extra,
+                    group_colors,
+                    width,
+                )
+            )
+        if not layout["inline"]:
+            prefix = "SYN  " if row["synthetic"] else ""
+            line_label = ellipsize(label, max(0, width - len(prefix)))
+            rows.append([(prefix + line_label, DIM)])
+        series_key = item["series_key"]
+        for txt, color in _row_aux_lines(
+            row, details, expanded if series_key else (), series_key, shown_label, label
+        ):
+            rows.extend(_wrapped_rows(txt, width, color))
+    rows.extend(_history_runs_rows(history, width))
+    return rows
+
+
+def quality_lines(quality, width):
+    """Gate B / eval history: per (model, quant, ple), per-dataset value ±CI
+    and Δ vs the REF point (BF16 PLE), grey when within combined CI.
+    MODE column carries the residency placement (1gpu vs 1gpu+ram hybrid
+    offload); DECODE is split into nospec / dflash2 (+ accept), PREFILL is
+    the nospec-run prefill. 1gpu+ram speeds render grey -- hybrid-offload
+    numbers are not comparable with hot-resident ones."""
+    rows = []
+
+    def line(txt, color=TITLE):
+        rows.extend([[(t, c)] for t, c in wrapped(txt, width, color)])
+
+    line(
+        tr("QUALITY / Δ vs BF16 PLE of the same pack; grey Δ = within combined CI; [lo,hi] = Wilson 95%"),
+        DIM,
+    )
+    data_rows = quality.get("rows", [])
+    datasets = quality.get("datasets", [])
+    if not data_rows:
+        line(tr("No eval measurements (run: infertop ingest --gate-b <run_id>)"), DIM)
+        return rows
+    bench0 = 4 + len(datasets)  # first bench column index in cells
+    header = ["MODEL", "QUANT", "PLE", "MODE"] + [d.upper() for d in datasets] + ["DECODE", "DECODE", "PREFILL"]
+    cells = []
+    for row in data_rows:
+        placement = row.get("placement")
+        ram = placement == "1gpu+ram"
+        left = [
+            model_segments(val(row["model"])),
+            [(quantmeta.canonical_name(val(row["quant"])), WHITE)],
+            [(val(row["ple"]), WHITE)],
+            [(val(placement), DIM if ram else WHITE)],
+        ]
+        values = []
+        for ds in datasets:
+            cell = row["datasets"].get(ds)
+            if cell is None or cell.get("value") is None:
+                values.append([("-", DIM)])
+                continue
+            segs = [(f"{cell['value']:.2f}", WHITE)]
+            if cell.get("ci_lo") is not None and cell.get("ci_hi") is not None:
+                segs.append((f" [{cell['ci_lo']:.1f},{cell['ci_hi']:.1f}]", DIM))
+            elif cell.get("ci95") is not None:
+                segs.append((f"±{cell['ci95']:.2f}", DIM))
+            if cell.get("delta") is not None:
+                lower_better = str(cell.get("metric") or "").startswith("kld")
+                favorable = cell["delta"] <= 0 if lower_better else cell["delta"] > 0
+                color = DIM if cell.get("within") else (GOOD if favorable else BAD)
+                segs.append((f" ({cell['delta']:+.2f})", color))
+            values.append(segs)
+        bench = row.get("bench") or {}
+
+        def bench_cell(metric, src_key, accept=None, bench=bench, ram=ram):
+            v = bench.get(metric)
+            if not v:
+                return [("-", DIM)]
+            segs = [(f"{v:.1f}", DIM if (ram or bench.get(src_key) == "syn") else WHITE)]
+            if bench.get(src_key) == "syn":
+                segs.append((" syn", DIM))
+            if accept is not None:
+                segs.append((f" ·a{accept:.2f}", DIM))
+            return segs
+
+        values.append(bench_cell("decode_tps", "decode_src"))
+        values.append(bench_cell("decode_dflash2_tps", "decode_dflash2_src", bench.get("avg_accept")))
+        values.append(bench_cell("prefill_tps", "prefill_src"))
+        cells.append(left + values)
+
+    def any_src(key):
+        return any((r.get("bench") or {}).get(key) == "syn" for r in data_rows)
+
+    syn_ns, syn_df, syn_p = any_src("decode_src"), any_src("decode_dflash2_src"), any_src("prefill_src")
+    header_cells = [[(label, TITLE)] for label in header]
+    header_cells[bench0] = [("DECODE", TITLE), (" ns", DIM)] + ([(" syn", DIM)] if syn_ns else [])
+    header_cells[bench0 + 1] = [("DECODE", TITLE), (" df2", DIM)] + ([(" syn", DIM)] if syn_df else [])
+    header_cells[bench0 + 2] = [("PREFILL", TITLE)] + ([(" syn", DIM)] if syn_p else [])
+    widths = [
+        max([segment_width(header_cells[i])] + [segment_width(row[i]) for row in cells]) for i in range(len(header))
+    ]
+
+    def grouped(cells_row):
+        groups = [(0, 1, 2, 3)] + [(4 + i,) for i in range(len(datasets))] + [(bench0, bench0 + 1, bench0 + 2)]
+        out = []
+        for gi, grp in enumerate(groups):
+            if gi:
+                out.append((" │ ", DIM))
+            for j, ci in enumerate(grp):
+                if j:
+                    out.append(("  ", WHITE))
+                out.extend(align_cell(cells_row[ci], widths[ci], ci >= 4))
+        return out
+
+    need = sum(widths) + 2 * (len(widths) - 1) + (len(datasets) + 1)
+    if width >= need:
+        rows.append(grouped(header_cells))
+        rows.extend(grouped(row) for row in cells)
+    else:
+        for cell in cells:
+            ident = [*cell[0], ("  ", WHITE), *cell[1], ("  ", WHITE), *cell[2], ("  ", WHITE), *cell[3]]
+            rows.append(ident if segment_width(ident) <= width else [(item_text(cell[0]), TITLE)])
+            for ds, value in zip(datasets, cell[4:bench0], strict=False):
+                rows.append([(f"  {ds.upper()} ", TITLE), *value])
+            rows.append([("  DECODE ns ", TITLE), *cell[bench0]])
+            rows.append([("  DECODE df2 ", TITLE), *cell[bench0 + 1]])
+            rows.append([("  PREFILL ", TITLE), *cell[bench0 + 2]])
+    if syn_ns or syn_df or syn_p:
+        line(tr("syn = synthetic (prompt_source=synthetic / decode_artifact), not a benchmark"), DIM)
+    if any(r.get("placement") == "1gpu+ram" for r in data_rows):
+        line(
+            tr("1gpu+ram = experts offloaded to RAM (hybrid/UVA): speed is not comparable with hot 1gpu"),
+            DIM,
+        )
+    return rows

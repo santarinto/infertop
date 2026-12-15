@@ -1,0 +1,7 @@
+[Unit]
+Description=Archive finished infertop runs
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=%h/.local/bin/infertop ingest --local

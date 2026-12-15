@@ -1,0 +1,18 @@
+dataset manifest frozen: /srv/bench/runs/q4sm65-eval-matrix/q4sm65-matrix/dataset-manifest.json gsm_sha=1ceba881d1fb he_sha=bbae451a24d2 arc_sha=4e1f9556efb9
+speed prompts [control]: source=builtin-compact n=1 warmup=1 reps=3 max_new=32 total_tokens=2048
+  spec-synthetic-2048 task=synthetic len=2048
+speed prompts [panel]: source=/srv/bench/tools/specbench14_prompts.tsv n=14 warmup=1 reps=3 max_new=128 total_tokens=3899
+  spec-dialogue-84 task=dialogue len=62
+  spec-dialogue-96 task=dialogue len=83
+  spec-translation-181 task=translation len=45
+  spec-translation-166 task=translation len=79
+  spec-summarization-250 task=summarization len=450
+  spec-summarization-269 task=summarization len=1202
+  spec-qa-321 task=qa len=33
+  spec-qa-337 task=qa len=39
+  spec-math-411 task=math len=62
+  spec-math-456 task=math len=104
+  spec-rag-552 task=rag len=678
+  spec-rag-490 task=rag len=804
+  spec-code-125 task=code len=45
+  spec-code-124 task=code len=213

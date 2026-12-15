@@ -1,0 +1,85 @@
+[1] OVERVIEW
+ INFERTOP   RUNNING   proc activity 140s ago   q4sm65-eval-matrix   checkpoints                                                                                                               finish ~12:17:55    00:20:00 UTC
+RUN    time  plan ~13:00:00             [###########.........................................................................................................................................]   8.0%   01:02:05   ETA 11:57:55
+STAGE    31  speed-control-cyber-q4km-f16-nospec [                                                            no estimate                                                            ] no estimate   00:02:20   ETA no estimate
+STEP    1/1  speed-control-cyber-q4km-f16-nospec [                                                            no estimate                                                            ] no estimate   00:02:20   ETA no estimate
+Now   Speed test · pack cyber-q4km · PLE f16 · no speculation · control 2048×32 · prompt 1/1 · repeat 3/3
+ETA based on: run = manifest 13:00:00 − elapsed | stage = no estimate | step = no estimate | last output 5s ago
+ FINISHED  4 stages + 26/96 cells-----------------  NEXT---------------------------------------------------------------  LIVENESS / GPU-----------------------------------  LIVE----------------------------------------------
+ 1 ok    gsm-convert           00:00:00            pack 1/6 ud_iq2xs · speed 8/16 · quality 0/8                         PGID 3147505   leader True   group 2               cyber-q4km  prefill 1080.2  decode 90.5
+ 2 ok    freeze-datasets       00:00:00            pack 2/6 gsq-iq3xxs · speed 8/16 · quality 0/8                       checkpoint 5s                                      last: 90.5 tok/s accept -
+ 3 ok    cpu-tests             00:00:04            pack 3/6 ud_iq4xs · speed 8/16 · quality 0/8                         log 5s
+ 4 ok    build-engine          00:03:14            pack 4/6 cyber-q4km · speed 2/16 · quality 0/8                       GPU0    0%  1275 MHz   53°C   2867 / 23040 MiB
+                                                   pack 5/6 base-q6 [1gpu+ram] · speed 0/16 · quality 0/8                   PID  S  PROCESS               ELAPSED
+                                                   pack 6/6 base-q8_0 [1gpu+ram] · speed 0/16 · quality 0/8             3147505  S  python3              01:02:05
+                                                   speed 16 = control+panel × 4 PLE × 2 modes · quality 8 =             3177875  D  qwen4_fast_iq_s      00:02:20
+                                                   GSM8K/HumanEval × 4 PLE
+PROMPT | IN tok | MODE     | OUT tok |   tok/s | accept ---- TAIL---   DYNAMICS  GPU idle · 0% util -------------------------------------------    PLAN CELLS 26/144 (+ done, > now) -----------------------------------------
+     0 |   2048 | nospec   |      32 |    90.5 |      -                RAM 34.0/64.0 GiB · swap 2.0/8.0 GiB                                       + c ud_iq2xs bf16 ns 05:19            + c ud_iq2xs bf16 df2 01:23
+     1 |   2048 | nospec   |      32 |    90.4 |      -                tempo 1.7 prompts/min · 0.9 output tok/s (log tail: 4 results / stage      + c ud_iq2xs f16 ns 03:11             + c ud_iq2xs f16 df2 01:01
+     2 |   2048 | nospec   |      32 |    90.5 |      -                wall time)                                                                 + c ud_iq2xs iq4_nl ns 00:35          + c ud_iq2xs iq4_nl df2 00:19
+     3 |   2048 | nospec   |      32 |    90.5 |      -                GPU0 util 0% · VRAM 2867/23040 MiB · power 63.0 W · temp 53°C              + c ud_iq2xs q8_0 ns 00:56            + c ud_iq2xs q8_0 df2 00:23
+                                                                       engine log · per-prompt decode tok/s █▁██                                  + c gsq-iq3xxs bf16 ns 02:34          + c gsq-iq3xxs bf16 df2 00:49
+                                                                       RAW LOG                                                                    + c gsq-iq3xxs f16 ns 02:30           + c gsq-iq3xxs f16 df2 00:38
+                                                                       GPU_PRE 1620 MHz, 78.71 W, 59.97                                           + c gsq-iq3xxs iq4_nl ns 00:36        + c gsq-iq3xxs iq4_nl df2 00:22
+                                                                       SPEED_ENV Q4SM_IQ_MATMUL_MODE=s8tc Q4SM_PF_CHUNK=64 kv=int8 max_seq=655…   + c gsq-iq3xxs q8_0 ns 01:54          + c gsq-iq3xxs q8_0 df2 00:27
+                                                                       [memcheck] PLE table: need=38.148 GiB (+4.000 GiB reserve) budget=210.5…   + c ud_iq4xs bf16 ns 03:41            + c ud_iq4xs bf16 df2 01:16
+                                                                       [merge] windows=4 slices=32 merge_slices=8 pf_chunk=64                     + c ud_iq4xs f16 ns 02:55             + c ud_iq4xs f16 df2 00:38
+                                                                       GPU: Quadro RTX 6000 (sm_75, 72 SMs, 21.99 GiB VRAM)                       + c ud_iq4xs iq4_nl ns 00:30          + c ud_iq4xs iq4_nl df2 00:22
+                                                                       sm_75 S3: pf_chunk=64 mode=s8tc, nospec, no WY/drafter.                    + c ud_iq4xs q8_0 ns 01:18            + c ud_iq4xs q8_0 df2 00:27
+                                                                         embed_tokens (0.95 GiB) -> zero-copy UVA pinned RAM (saves VRAM!)        + c cyber-q4km bf16 ns 03:04          + c cyber-q4km bf16 df2 01:05
+                                                                       Loaded dense weights (0.48 GiB raw + 2.06 GiB s8tc_packed) in 1.69s        > c cyber-q4km f16 ns                 . c cyber-q4km f16 df2
+                                                                       Loaded PLE F16 table (38.15 GiB, 160003584 rows) into zero-copy UVA RAM…   . c cyber-q4km iq4_nl ns              . c cyber-q4km iq4_nl df2
+                                                                       Experts resident: 10240/10240 (100.0% VRAM = 16.88 GiB, UVA RAM = 0.00 …   . c cyber-q4km q8_0 ns                . c cyber-q4km q8_0 df2
+                                                                       Ready! max_seq=65536 (INT8 KV, QSA-Top2048 INT8-TC) | VRAM used: 20.52 …   . c base-q6 bf16 ns                   . c base-q6 bf16 df2
+                                                                       sm_75 merged-slice MoE: windows of up to 8 slices (W=512, arena 58.1 Mi…   . c base-q6 f16 ns                    . c base-q6 f16 df2
+                                                                       [merge] windows=4 slices=32 merge_slices=8 pf_chunk=64                     . c base-q6 iq4_nl ns                 . c base-q6 iq4_nl df2
+                                                                       [merge] windows=4 slices=32 merge_slices=8 pf_chunk=64                     . c base-q6 q8_0 ns                   . c base-q6 q8_0 df2
+                                                                       [merge] windows=4 slices=32 merge_slices=8 pf_chunk=64                     . c base-q8_0 bf16 ns                 . c base-q8_0 bf16 df2
+                                                                                                                                                  . c base-q8_0 f16 ns                  . c base-q8_0 f16 df2
+                                                                                                                                                  . c base-q8_0 iq4_nl ns               . c base-q8_0 iq4_nl df2
+                                                                                                                                                  . c base-q8_0 q8_0 ns                 . c base-q8_0 q8_0 df2
+                                                                                                                                                  . p ud_iq2xs bf16 ns                  . p ud_iq2xs bf16 df2
+                                                                                                                                                  . p ud_iq2xs f16 ns                   . p ud_iq2xs f16 df2
+                                                                                                                                                  . p ud_iq2xs iq4_nl ns                . p ud_iq2xs iq4_nl df2
+                                                                                                                                                  . p ud_iq2xs q8_0 ns                  . p ud_iq2xs q8_0 df2
+                                                                                                                                                  . p gsq-iq3xxs bf16 ns                . p gsq-iq3xxs bf16 df2
+                                                                                                                                                  . p gsq-iq3xxs f16 ns                 . p gsq-iq3xxs f16 df2
+                                                                                                                                                  . p gsq-iq3xxs iq4_nl ns              . p gsq-iq3xxs iq4_nl df2
+                                                                                                                                                  . p gsq-iq3xxs q8_0 ns                . p gsq-iq3xxs q8_0 df2
+                                                                                                                                                  . p ud_iq4xs bf16 ns                  . p ud_iq4xs bf16 df2
+                                                                                                                                                  . p ud_iq4xs f16 ns                   . p ud_iq4xs f16 df2
+                                                                                                                                                  . p ud_iq4xs iq4_nl ns                . p ud_iq4xs iq4_nl df2
+                                                                                                                                                  . p ud_iq4xs q8_0 ns                  . p ud_iq4xs q8_0 df2
+                                                                                                                                                  . p cyber-q4km bf16 ns                . p cyber-q4km bf16 df2
+                                                                                                                                                  . p cyber-q4km f16 ns                 . p cyber-q4km f16 df2
+                                                                                                                                                  . p cyber-q4km iq4_nl ns              . p cyber-q4km iq4_nl df2
+                                                                                                                                                  . p cyber-q4km q8_0 ns                . p cyber-q4km q8_0 df2
+                                                                                                                                                  . p base-q6 bf16 ns                   . p base-q6 bf16 df2
+                                                                                                                                                  . p base-q6 f16 ns                    . p base-q6 f16 df2
+                                                                                                                                                  . p base-q6 iq4_nl ns                 . p base-q6 iq4_nl df2
+                                                                                                                                                  . p base-q6 q8_0 ns                   . p base-q6 q8_0 df2
+                                                                                                                                                  . p base-q8_0 bf16 ns                 . p base-q8_0 bf16 df2
+                                                                                                                                                  . p base-q8_0 f16 ns                  . p base-q8_0 f16 df2
+                                                                                                                                                  . p base-q8_0 iq4_nl ns               . p base-q8_0 iq4_nl df2
+                                                                                                                                                  . p base-q8_0 q8_0 ns                 . p base-q8_0 q8_0 df2
+                                                                                                                                                  . gsm ud_iq2xs bf16                   . he ud_iq2xs bf16
+                                                                                                                                                  . gsm ud_iq2xs f16                    . he ud_iq2xs f16
+                                                                                                                                                  . gsm ud_iq2xs iq4_nl                 . he ud_iq2xs iq4_nl
+                                                                                                                                                  . gsm ud_iq2xs q8_0                   . he ud_iq2xs q8_0
+                                                                                                                                                  . gsm gsq-iq3xxs bf16                 . he gsq-iq3xxs bf16
+                                                                                                                                                  . gsm gsq-iq3xxs f16                  . he gsq-iq3xxs f16
+                                                                                                                                                  . gsm gsq-iq3xxs iq4_nl               . he gsq-iq3xxs iq4_nl
+                                                                                                                                                  . gsm gsq-iq3xxs q8_0                 . he gsq-iq3xxs q8_0
+                                                                                                                                                  . gsm ud_iq4xs bf16                   . he ud_iq4xs bf16
+                                                                                                                                                  . gsm ud_iq4xs f16                    . he ud_iq4xs f16
+                                                                                                                                                  . gsm ud_iq4xs iq4_nl                 . he ud_iq4xs iq4_nl
+                                                                                                                                                  . gsm ud_iq4xs q8_0                   . he ud_iq4xs q8_0
+                                                                                                                                                  . gsm cyber-q4km bf16                 . he cyber-q4km bf16
+                                                                                                                                                  . gsm cyber-q4km f16                  . he cyber-q4km f16
+                                                                                                                                                  . gsm cyber-q4km iq4_nl               . he cyber-q4km iq4_nl
+                                                                                                                                                  . gsm cyber-q4km q8_0                 . he cyber-q4km q8_0
+                                                                                                                                                  . gsm base-q6 bf16                    . he base-q6 bf16
+                                                                                                                                                  . gsm base-q6 f16                     . he base-q6 f16
+                                                                                                                                                  . gsm base-q6 iq4_nl                  . he base-q6 iq4_nl
+ 1/5   1 overview   2 plan   3 tail   4 history   5 quality   arrows scroll   ? help   |   no estimate   ~ estimate   |   refresh 2s  q quit   223x85

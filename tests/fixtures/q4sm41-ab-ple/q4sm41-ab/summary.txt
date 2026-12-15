@@ -1,0 +1,15 @@
+context	variant	n	prefill_tps_med	decode_tps_med	accept_med	ttft_s_med	wall_s_med	vram_peak_mib_max	host_rss_kb_max
+2k	bf16	3	1142.9	238.1	3.806	1.792	35.8	14917	42196412
+2k	iq4_nl	3	1130.9	466.5	6.892	1.811	20.1	14863	13446080
+2k	q8_0	3	1133.3	452.8	6.711	1.807	20.5	14881	23445260
+32k	bf16	3	1117.4	287.5	4.554	29.326	56.9	14917	42195492
+32k	iq4_nl	3	1116.2	293.2	4.636	29.355	43.9	14863	13448212
+32k	q8_0	3	1118.5	282.7	4.474	29.296	49.0	14881	23446460
+
+greedy prefix match vs IQ4_NL cycle1 (same context):
+2k	bf16	ref_len=256	got_len=256	first_divergence_at=2	full_match=False
+2k	iq4_nl	ref_len=256	got_len=256	first_divergence_at=256	full_match=True
+2k	q8_0	ref_len=256	got_len=256	first_divergence_at=256	full_match=True
+32k	bf16	ref_len=256	got_len=256	first_divergence_at=48	full_match=False
+32k	iq4_nl	ref_len=256	got_len=256	first_divergence_at=256	full_match=True
+32k	q8_0	ref_len=256	got_len=256	first_divergence_at=187	full_match=False

@@ -1,0 +1,96 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "infertop"
+dynamic = ["version"]
+description = "htop-style TUI for monitoring LLM inference benchmark runs: live progress, GPU, and speed history"
+requires-python = ">=3.11"
+readme = "README.md"
+license = {text = "Apache-2.0"}
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["ruff>=0.17", "mypy>=2.4"]
+
+[project.scripts]
+infertop = "infertop.cli:entry"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.dynamic]
+version = {attr = "infertop.__version__"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+cache-dir = ".ruff_cache"
+extend-exclude = [".git", "tests/fixtures", "tests/matrix_fixtures"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "C4", "B", "UP", "SIM", "PERF", "C90", "S"]
+# C408: dict(...) builders are intentional and readable in this codebase.
+# S603/S607: the only subprocess is the fixed, read-only nvidia-smi probe.
+ignore = ["C408", "S603", "S607"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.per-file-ignores]
+# S108 is a false positive on the /tmp/tmp.<...> regular-scratch path regex.
+"src/infertop/sources/host.py" = ["S108"]
+# CLI dispatcher intentionally handles flags/ingest/history/remote branches;
+# fixed ssh exec has no shell by design. Covered by subprocess and smoke tests.
+"src/infertop/cli.py" = ["C901", "S606"]
+# Curses layout/event state machines: branch-heavy pure rendering, verified
+# by golden frames at 50x18, 200x55 and 223x85 (history_lines split out).
+"src/infertop/render/display.py" = ["C901"]
+"src/infertop/render/dashboard.py" = ["C901"]
+# Quality table renderer: compact acceptance table covered by quality tests;
+# history_lines itself is split into helpers and checked by C901.
+"src/infertop/render/history.py" = ["C901"]
+# Legacy Gate B / quality cohort joins; project_rows and ingest were split.
+"src/infertop/services/history.py" = ["C901"]
+# Legacy artifact discovery / checkpoint timeline state machines; format
+# adapters are isolated from core and guarded by legacy fixture tests.
+"src/infertop/sources/history_parse.py" = ["C901"]
+"src/infertop/sources/timeline.py" = ["C901"]
+# Tests intentionally use dynamic fake windows and discarded values.
+"tests/test_*.py" = ["F841", "SIM300", "C901"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["infertop"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+check_untyped_defs = true
+no_implicit_optional = true
+warn_unused_ignores = true
+cache_dir = ".mypy_cache"
+# Tests are dynamic integration fixtures; production code is checked strictly
+# under --check-untyped-defs.
+exclude = ["^tests/"]
+
+[tool.bandit]
+# Fixed read-only probe subprocess and the /tmp/tmp.* regex false positive.
+skips = ["B108", "B404", "B603", "B606", "B607"]
+exclude_dirs = ["tests", ".git"]
+
+[tool.vulture]
+min_confidence = 60
+exclude = ["tests"]
+
+[tool.radon]
+average = true
+show_complexity = true
+show_closures = false

@@ -1,0 +1,18 @@
+ INFERTOP   RUNNING   proc activity 140s ago
+RUN 8.0%  ETA 11:57:55
+STAGE 31 speed-control-cyber-q4km-f16-nospec
+STEP 1/1 speed-control-cyber-q4km-f16-nospec
+00:02:20
+Speed test · pack cyber-q4km · PLE f16 · no
+speculation · control 2048×32 · prompt 1/1 ·
+repeat 3/3
+LIVENESS / GPU
+PGID 3147505   leader True   group 2
+checkpoint 5s
+log 5s
+GPU0    0%  1275 MHz   53°C   2867 / 23040 MiB
+    PID  S  PROCESS               ELAPSED
+3147505  S  python3              01:02:05
+3177875  D  qwen4_fast_iq_s      00:02:20
+FINISHED  4 stages + 26/96 cells
+ 1  2  3  4  5  q quit   50x18

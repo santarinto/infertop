@@ -1,0 +1,34 @@
+{
+  "set": "control",
+  "pack": "ud_iq2xs",
+  "ple": "bf16",
+  "mode": "dflash2",
+  "placement_declared": "1gpu",
+  "placement": "1gpu",
+  "backend": "vram",
+  "resident_count": 10240,
+  "total_experts": 10240,
+  "resident_pct": 100.0,
+  "vram_gib": 9.48,
+  "ram_gib": 0.0,
+  "kv": "int8",
+  "max_seq": 65536,
+  "max_new": 32,
+  "binary_sha256": "25984bd9de1a4d8c97a009ecee42f09bba3f09c7d960281dbc7e15ad0690b2b2",
+  "prompts_tsv_sha256": "734c0c0bea2951782491f0c683ee6070a694ed2eaef2b694622dbdb392e058ed",
+  "prompts": [
+    {
+      "prompt_id": "spec-synthetic-2048",
+      "task_type": "synthetic",
+      "prompt_len": 2048,
+      "prompt_sha": "72742cfb7c42ee6ffd04f0bc3d5ab97a51b7dd19a26b7faa8d894de544326bda",
+      "decode_tps": 180.1,
+      "prefill_tps": 1597.9,
+      "decode_s": 0.1721,
+      "prefill_s": 1.282,
+      "ttft_s": 1.282,
+      "avg_accept": 2.818
+    }
+  ],
+  "errors": []
+}

@@ -1,0 +1,11 @@
+{
+  "set": "control",
+  "source": "builtin-compact",
+  "source_sha256": "72742cfb7c42ee6ffd04f0bc3d5ab97a51b7dd19a26b7faa8d894de544326bda",
+  "prompts_tsv_sha256": "734c0c0bea2951782491f0c683ee6070a694ed2eaef2b694622dbdb392e058ed",
+  "warmup": 1,
+  "reps": 3,
+  "max_new": 32,
+  "n_prompts": 1,
+  "total_prompt_tokens": 2048
+}

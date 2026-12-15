@@ -1,0 +1,6 @@
+ud_iq2xs	/srv/bench/q4sm/runs/q4sm33-sweep/packs/ud_iq2xs.q4iq	0	1gpu
+gsq-iq3xxs	/srv/bench/q4sm/models/s1-iq3/qwen4_iq.q4iq	0	1gpu
+ud_iq4xs	/srv/bench/q4sm/q4sm-32/models/qwen4_ud_iq4xs.q4iq	0	1gpu
+cyber-q4km	/srv/bench/q4sm/runs/q4sm33-sweep/packs/cyber_q4km.q4iq	1	1gpu
+base-q6	/srv/bench/q4sm/models/base-q6/qwen4_q6.q4iq	0	1gpu+ram
+base-q8_0	/srv/bench/q4sm/models/base-q8/qwen4_q8_0.q4iq	0	1gpu+ram

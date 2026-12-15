@@ -1,6 +1,4 @@
 infertop · History · Summary   PLE: IQ4_NL · Filter: all quants
-Baseline UD-IQ4_XS · PANEL · decode tok/s: nospec 105.6 (README, not in summary) · dflash2 138.4 (README, not in summary) (×1.31 vs nospec) · prefill tok/s: nospec 1802.7 (README, not in summary) · dflash2 1793.4 (README,
-not in summary)
                                                  │            DECODE nospec             │            DECODE dflash2           │        PREFILL tok/s        │     ACCEPT avg    │                   COMPARISON
                                                  │ ──────────────────────────────────── │ ─────────────────────────────────── │ ─────────────────────────── │ ───────────────── │ ─────────────────────────────────────────────
 QUANT                PLACE         BUCKET        │        START          NOW         Δ% │        START         NOW         Δ% │           ns            df2 │               df2 │        llama.cpp         Strata          Maya
@@ -10,6 +8,8 @@ CYBER-Q4_K_M         1gpu          PANEL         │            —         88.0
 ├─                   1gpu          2K            │            ·            ·          · │            ·           ·          · │            ·              · │                 · │                ·              ·             ·
 ├─                   1gpu          4K            │            ·            ·          · │            ·           ·          · │            ·              · │                 · │                ·              ·             ·
 └─                   1gpu          32K           │            ·            ·          · │            ·           ·          · │            ·              · │                 · │                ·              ·             ·
+
+
 
 
 

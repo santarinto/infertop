@@ -41,6 +41,7 @@ from infertop.render.common import QUANT_MOD1 as QUANT_MOD1
 from infertop.render.common import QUANT_MOD2 as QUANT_MOD2
 from infertop.render.common import QUANT_NEUTRAL as QUANT_NEUTRAL
 from infertop.render.common import QUANT_UNDERSCORE as QUANT_UNDERSCORE
+from infertop.render.common import REFERENCE as REFERENCE
 from infertop.render.common import STATUS_BAR as STATUS_BAR
 from infertop.render.common import STYLE_COUNT as STYLE_COUNT
 from infertop.render.common import TITLE as TITLE

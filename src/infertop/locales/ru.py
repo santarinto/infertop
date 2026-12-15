@@ -149,9 +149,12 @@ CATALOG: dict[str, str] = {
     "1..5 — sections; ←/→ — sections; ↑/↓/PgUp/PgDn/Home — scroll; q — quit": (
         "1..5 — разделы; ←/→ — разделы; ↑/↓/PgUp/PgDn/Home — прокрутка; q — выход"
     ),
-    "BASELINE = reference decode/prefill summary line for the profile quant; PANEL = Spec-Bench panel (14 prompts, up to 128 new tokens, median over repeats, ratio-of-sums)": (  # noqa: E501
-        "BASELINE = эталонная строка decode/prefill для кванта профиля; "
+    "PANEL = Spec-Bench panel (14 prompts, up to 128 new tokens, median over repeats, ratio-of-sums)": (
         "PANEL = Spec-Bench панель (14 промптов, до 128 новых токенов, медиана по повторам, ratio-of-sums)"
+    ),
+    "★ (ASCII *) = reference row (profile reference quant, 1gpu, PANEL, current PLE); +5%/−12% = relative to that reference for the same bucket and mode, hidden when narrow": (  # noqa: E501
+        "★ (ASCII *) = строка эталона (квант профиля, 1gpu, PANEL, текущий PLE); "
+        "+5%/−12% = разница к эталону для того же bucket и режима, скрывается на узком окне"
     ),
     "Qwen base model (Alibaba), MoE 35B/3B active, arch qwen4_moe/qwen4exp": (
         "база Qwen (Alibaba), MoE 35B/3B активных, arch qwen4_moe/qwen4exp"

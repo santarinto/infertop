@@ -35,6 +35,7 @@ from infertop.render.theme import (
     QUANT_MOD2,
     QUANT_NEUTRAL,
     QUANT_UNDERSCORE,
+    REFERENCE,
     STATUS_BAR,
     STYLE_COUNT,
     TITLE,
@@ -73,6 +74,7 @@ __all__ = [
     "QUANT_MOD2",
     "QUANT_NEUTRAL",
     "QUANT_UNDERSCORE",
+    "REFERENCE",
     "STATUS_BAR",
     "STYLE_COUNT",
     "TITLE",
@@ -82,6 +84,7 @@ __all__ = [
     "branch_text",
     "ellipsize",
     "item_text",
+    "reference_mark",
     "segment_width",
     "unicode_terminal",
     "val",
@@ -173,3 +176,7 @@ def branch_text(last=False):
     if unicode_terminal():
         return "└─" if last else "├─"
     return "`-" if last else "|-"
+
+
+def reference_mark():
+    return "★" if unicode_terminal() else "*"

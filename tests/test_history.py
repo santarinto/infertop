@@ -2250,7 +2250,8 @@ Ready! max_seq=8192 (BF16 KV)
             "BUCKET = PANEL",
             "START / NOW / Δ%",
             "llama.cpp / Strata / Maya",
-            "BASELINE = reference decode/prefill summary line for the profile quant",
+            "★ (ASCII *) = reference row (profile reference quant, 1gpu, PANEL, current PLE)",
+            "+5%/−12% = relative to that reference for the same bucket and mode, hidden when narrow",
             "PANEL = Spec-Bench panel (14 prompts, up to 128 new tokens, median over repeats, ratio-of-sums)",
             "≈ = different quant, approximate comparison",
             "? / h — help",
@@ -2377,7 +2378,8 @@ Ready! max_seq=8192 (BF16 KV)
         iq4_text = "\n".join(
             "".join(t for t, _ in row) for row in display.history_lines(data, 223, summary_ple="iq4_nl")
         )
-        self.assertIn("Baseline UD-IQ4_XS · 2K · decode tok/s:", iq4_text)
+        self.assertNotIn("Baseline ", iq4_text)
+        self.assertIn("UD-IQ4_XS", iq4_text)
 
     def test_summary_fixed_buckets_single_run_placement_and_prompt_split(self):
         self.run_at("old2k-unknown", 1, [("1", 200, 100, "ok")], ple="iq4_nl", prompt_len=2048)
@@ -2761,12 +2763,10 @@ Ready! max_seq=8192 (BF16 KV)
             for line in display.history_lines({"summary": both}, 223, summary_ple="iq4_nl")
         )
         self.assertNotIn("acc ns", summary_text)
-        self.assertIn("Baseline UD-IQ4_XS · PANEL · decode tok/s:", summary_text)
-        self.assertIn(
-            "decode tok/s: nospec 111.0 · dflash2 164.0 (×1.48 vs nospec)",
-            summary_text,
-        )
-        self.assertIn("prefill tok/s: nospec 1655.8 · dflash2 1642.0", summary_text)
+        self.assertNotIn("Baseline ", summary_text)
+        self.assertIn("PANEL ★", summary_text)
+        for value in ("111.0", "164.0", "1655.8", "1642.0"):
+            self.assertIn(value, summary_text)
         self.assertEqual(
             (both["main"]["nospec"]["prefill"], both["main"]["nospec"]["decode"]),
             (1655.8, 111.0),
@@ -2787,10 +2787,10 @@ Ready! max_seq=8192 (BF16 KV)
             "".join(t for t, _ in line)
             for line in display.history_lines({"summary": only_nospec}, 223, summary_ple="iq4_nl")
         )
-        baseline = next(line for line in text.splitlines() if line.startswith("Baseline"))
-        self.assertNotIn("dflash2", baseline)
-        self.assertNotIn("dflash2 1655.8", text)
-        self.assertNotIn("×", text)
+        self.assertNotIn("Baseline", text)
+        self.assertIn("111.0", text)
+        self.assertIn("1655.8", text)
+        self.assertNotIn("1642.0", text)
 
         only_dflash2 = history.history_summary([panel_run([panel_point("dflash2", 164.0, 1642.0, 2.47)])])
         self.assertEqual(only_dflash2["rows"][0]["prefill"], {"nospec": None, "dflash2": 1642.0})
@@ -2800,8 +2800,10 @@ Ready! max_seq=8192 (BF16 KV)
             "".join(t for t, _ in line)
             for line in display.history_lines({"summary": only_dflash2}, 223, summary_ple="iq4_nl")
         )
-        self.assertIn("decode tok/s: dflash2 164.0", dflash_text)
-        self.assertNotIn("×", dflash_text)
+        self.assertNotIn("Baseline", dflash_text)
+        self.assertIn("164.0", dflash_text)
+        self.assertIn("1642.0", dflash_text)
+        self.assertNotIn("111.0", dflash_text)
 
     def test_summary_excludes_synthetic_control_cells(self):
         matrix = history.snapshot(HERE / "matrix_fixtures", self.home / "matrix.db", view="project")
@@ -2987,12 +2989,8 @@ Ready! max_seq=8192 (BF16 KV)
         self.assertIn("71.0", row4k)
         row32k = summary_line(lines, "UD-IQ4_XS", "32K")
         self.assertIn("≈68.0", row32k)
-        # Main row: self-descriptive baseline line with history values.
-        main_line = next(line for line in lines if line.startswith("Baseline UD-IQ4_XS · 2K ·"))
-        self.assertIn("decode tok/s: llama.cpp 73.0 · nospec 100.0", main_line)
-        self.assertIn("prefill tok/s: llama.cpp 2205.0 · nospec 1800.0", main_line)
-        self.assertNotIn("(README, not in summary)", main_line)
-        self.assertNotIn("×", main_line)
+        self.assertNotIn("Baseline ", text)
+        self.assertFalse(any(line.startswith("Baseline ") for line in lines))
         self.assertEqual(data["summary"]["main"]["nospec"]["source"], "history")
         self.assertEqual(data["summary"]["main"]["llama"]["source"], "history")
 
@@ -3030,15 +3028,11 @@ Ready! max_seq=8192 (BF16 KV)
         ll_rows = [
             "".join(t for t, _ in row) for row in display.history_lines(ll_only, 223, summary_ple="iq4_nl")
         ]
-        start = next(i for i, line in enumerate(ll_rows) if line.startswith("Baseline UD-IQ4_XS · PANEL ·"))
-        line = " ".join(" ".join(ll_rows[start : start + 4]).split())
-        self.assertIn("decode tok/s: nospec 105.6 (README, not in summary)", line)
-        self.assertIn("dflash2 138.4 (README, not in summary)", line)
-        self.assertIn("prefill tok/s: nospec 1802.7 (README, not in summary)", line)
-        self.assertIn("dflash2 1793.4 (README, not in summary)", line)
-        self.assertNotIn("llama.cpp", line)
-        self.assertNotIn("2210.0", line)
-        self.assertNotIn("72.0", line)
+        ll_text = "\n".join(ll_rows)
+        self.assertNotIn("Baseline ", ll_text)
+        self.assertNotIn("README, not in summary", ll_text)
+        self.assertNotIn("2210.0", ll_text)
+        self.assertNotIn("72.0", ll_text)
 
     def test_summary_main_llama_requires_real_same_bucket(self):
         def make_quant(path, quant):
@@ -3091,13 +3085,10 @@ Ready! max_seq=8192 (BF16 KV)
             "".join(t for t, _ in line)
             for line in display.history_lines({"summary": summary}, 223, summary_ple="iq4_nl")
         )
-        main_line = next(line for line in text.splitlines() if line.startswith("Baseline UD-IQ4_XS · 2K ·"))
-        self.assertIn("decode tok/s: nospec 100.0", main_line)
-        self.assertIn("prefill tok/s: nospec 1800.0", main_line)
-        self.assertNotIn("llama.cpp", main_line)
+        self.assertNotIn("Baseline ", text)
         self.assertNotIn("2213.3", text)
-        self.assertNotIn("50.0", main_line)
-        self.assertNotIn("60.0", main_line)
+        self.assertIn("100.0", text)
+        self.assertIn("1800.0", text)
 
         real_2k = self.run_at(
             "llama-2k",
@@ -3274,6 +3265,7 @@ class HistoryPolishTests(unittest.TestCase):
         mocha = theme.style_fg_colors(256, "catppuccin-mocha")
         tokyo = theme.style_fg_colors(256, "tokyo-night")
         self.assertNotEqual(mocha[display.ACCENT], tokyo[display.ACCENT])
+        self.assertEqual(theme.ROLE_STYLES["reference"], display.REFERENCE)
         for colors in (theme.style_fg_colors(256), theme.style_fg_colors(16), theme.style_fg_colors(8)):
             self.assertEqual(set(colors), set(range(1, display.STYLE_COUNT)))
         self.assertTrue(all(0 <= value < 16 for value in theme.style_fg_colors(16).values()))
@@ -3293,6 +3285,156 @@ class HistoryPolishTests(unittest.TestCase):
         ):
             display.palette()
         has_colors.assert_not_called()
+
+    def test_reference_star_relative_diffs_and_narrow_hiding(self):
+        def point(
+            quant,
+            mode,
+            decode,
+            prefill,
+            *,
+            prompt_len=62,
+            max_new=128,
+            ple="iq4_nl",
+            prompt_source="real",
+            placement="1gpu",
+        ):
+            protocol = history.history_parse.protocol(
+                dict(
+                    kv="int8",
+                    max_seq=65536,
+                    embed_uva=True,
+                    mode=mode,
+                    prompt_source=prompt_source,
+                    prompt_len=prompt_len,
+                    binary_sha="a" * 64,
+                    commit="b" * 7,
+                    max_new=max_new,
+                    ple=ple,
+                    execution="graphed",
+                    flags={},
+                    temp=0,
+                    placement=placement,
+                )
+            )
+            return dict(
+                kind="bench",
+                source="recorded",
+                source_path="speed/panel.json",
+                phase="measured",
+                model="qwen4-35b-a3b",
+                quant=quant,
+                protocol=protocol,
+                repeat=None,
+                generated_tokens=None,
+                decode_artifact=False,
+                metrics={"decode_tps": decode, "prefill_tps": prefill, "avg_accept": None},
+            )
+
+        def run(run_id, points):
+            return dict(
+                run_id=run_id,
+                kind="bench",
+                status="done",
+                source="recorded",
+                source_path=run_id,
+                started_at="2026-01-01T00:00:00+00:00",
+                started=1,
+                finished_at=2,
+                exit_code=0,
+                protocol={},
+                gate_stages=[],
+                verifications=[],
+                measurements=points,
+            )
+
+        summary = history.history_summary(
+            [
+                run(
+                    "ref",
+                    [
+                        point("UD-IQ4_XS", "nospec", 100.0, 1000.0),
+                        point("UD-IQ4_XS", "dflash2", 200.0, 2000.0),
+                        point("UD-IQ4_XS", "nospec", 80.0, 800.0, prompt_len=2048, max_new=32),
+                    ],
+                ),
+                run(
+                    "other",
+                    [
+                        point("UD-IQ2_XS", "nospec", 110.0, 900.0),
+                        point("UD-IQ2_XS", "dflash2", 180.0, 2200.0),
+                        point("UD-IQ2_XS", "nospec", 100.0, 800.0, prompt_len=2048, max_new=32),
+                        point("UD-IQ2_XS", "dflash2", 180.0, 1800.0, prompt_len=2048, max_new=32),
+                        point("UD-IQ2_XS", "nospec", 100.0, 1000.0, prompt_len=4096, max_new=32),
+                    ],
+                ),
+                run(
+                    "syn",
+                    [
+                        point(
+                            "Q4_K_M",
+                            "nospec",
+                            999.0,
+                            9999.0,
+                            prompt_source="synthetic",
+                        )
+                    ],
+                ),
+            ]
+        )
+        rows = display.history_lines({"summary": summary}, 223, summary_ple="iq4_nl")
+        lines = ["".join(text for text, _ in row) for row in rows]
+        text = "\n".join(lines)
+        golden = HERE / "golden" / "history_reference_223x85.txt"
+        if os.getenv("INFERTOP_UPDATE_GOLDEN"):
+            golden.write_text(text)
+        self.assertEqual(text, golden.read_text())
+        self.assertNotIn("Baseline ", text)
+        ref_line = summary_line(lines, "UD-IQ4_XS", "PANEL")
+        self.assertIn("PANEL ★", ref_line)
+        ref_row = next(row for row in rows if "".join(text for text, _ in row) == ref_line)
+        self.assertIn((" ★", display.REFERENCE), ref_row)
+        self.assertNotIn("%", ref_line)
+
+        other_panel = summary_line(lines, "UD-IQ2_XS", "PANEL")
+        self.assertGreaterEqual(other_panel.count("+10%"), 2)
+        self.assertGreaterEqual(other_panel.count("−10%"), 2)
+        other_row = next(row for row in rows if "".join(text for text, _ in row) == other_panel)
+        relative_segments = [
+            segment for segment in other_row if segment[0].strip() in ("+10%", "−10%")
+        ]
+        self.assertTrue(relative_segments)
+        self.assertTrue(all(color == display.DIM for _, color in relative_segments))
+
+        other_2k = summary_line(lines, "UD-IQ2_XS", "2K")
+        row_2k = next(row for row in rows if "".join(text for text, _ in row) == other_2k)
+        relative_2k = [
+            text.strip()
+            for text, _ in row_2k
+            if text.startswith(" ") and text.strip().endswith("%")
+        ]
+        self.assertEqual(sorted(relative_2k), ["+25%", "0%"])
+        self.assertNotIn("%", summary_line(lines, "UD-IQ2_XS", "4K"))
+        self.assertNotIn("Q4_K_M", text)
+
+        with patch.dict(os.environ, {"INFERTOP_ASCII": "1"}):
+            ascii_rows = display.history_lines({"summary": summary}, 223, summary_ple="iq4_nl")
+        ascii_lines = ["".join(text for text, _ in row) for row in ascii_rows]
+        ascii_text = "\n".join(ascii_lines)
+        self.assertIn("PANEL *", summary_line(ascii_lines, "UD-IQ4_XS", "PANEL"))
+        self.assertNotIn("★", ascii_text)
+        self.assertIn("-10%", summary_line(ascii_lines, "UD-IQ2_XS", "PANEL"))
+        self.assertNotIn("−10%", ascii_text)
+
+        narrow_rows = display.history_lines({"summary": summary}, 100, summary_ple="iq4_nl")
+        narrow_text = "\n".join("".join(text for text, _ in row) for row in narrow_rows)
+        for hidden in ("+10%", "−10%", "+25%"):
+            self.assertNotIn(hidden, narrow_text)
+        self.assertIn("PANEL ★", narrow_text)
+
+        help_text = "\n".join("".join(text for text, _ in row) for row in display.help_lines(223))
+        self.assertIn("★ (ASCII *) = reference row", help_text)
+        self.assertIn("+5%/−12% = relative to that reference", help_text)
 
 
 if __name__ == "__main__":

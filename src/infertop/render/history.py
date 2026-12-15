@@ -38,13 +38,16 @@ from infertop.render.common import (
     QUANT_MOD2,
     QUANT_NEUTRAL,
     QUANT_UNDERSCORE,
+    REFERENCE,
     TITLE,
     WHITE,
     align_cell,
     branch_text,
     ellipsize,
     item_text,
+    reference_mark,
     segment_width,
+    unicode_terminal,
     val,
     wrap_item,
     wrapped,
@@ -849,39 +852,85 @@ def bucket_segments(bucket):
     return [(text, BUCKET_DIGIT)]
 
 
-def _main_metric(values, metric):
-    value = (values or {}).get(metric)
-    if value is None:
+def _reference_quant_key():
+    quant = getattr(runtime.profile(), "REFERENCE_QUANT", None)
+    return quantmeta.quant_key(quant) if isinstance(quant, str) and quant else None
+
+
+def _row_decode_value(row, mode):
+    if not row or row.get("synthetic"):
         return None
-    text = f"{value:.1f}"
-    if (values or {}).get("source") == "README":
-        text += tr(" (README, not in summary)")
-    return text
+    stats = row.get(mode)
+    if not isinstance(stats, dict) or stats.get("mixed") or stats.get("pending"):
+        return None
+    return stats.get("now")
 
 
-def _summary_main_phase(main, metric):
-    entries = []
-    for name, key in (("llama.cpp", "llama"), ("nospec", "nospec"), ("dflash2", "dflash2")):
-        text = _main_metric(main.get(key) or {}, metric)
-        if text is None:
+def _row_prefill_value(row, mode):
+    if not row or row.get("synthetic"):
+        return None
+    if (row.get("prefill_pending") or {}).get(mode):
+        return None
+    return (row.get("prefill") or {}).get(mode)
+
+
+def _format_relative(pct):
+    rounded = round(pct)
+    if rounded == 0:
+        return "0%"
+    text = f"{rounded:+d}%"
+    return text.replace("-", "−") if unicode_terminal() else text
+
+
+def _relative_diffs(row, reference_row):
+    if not row or not reference_row:
+        return {}
+    if row.get("synthetic") or reference_row.get("synthetic"):
+        return {}
+    diffs = {}
+    for metric, getter in (("decode", _row_decode_value), ("prefill", _row_prefill_value)):
+        for mode in ("nospec", "dflash2"):
+            value = getter(row, mode)
+            reference = getter(reference_row, mode)
+            if value is None or reference is None or value <= 0 or reference <= 0:
+                continue
+            diffs[(metric, mode)] = _format_relative((value / reference - 1) * 100)
+    return diffs
+
+
+def _with_relative(cell, diff, show_diffs):
+    if not show_diffs or diff is None:
+        return cell
+    return [*cell, (f" {diff}", DIM)]
+
+
+def _bucket_cell(bucket, reference=False):
+    segments = bucket_segments(bucket)
+    if reference:
+        segments = [*segments, (" " + reference_mark(), REFERENCE)]
+    return segments
+
+
+def _reference_entities(entities, ple):
+    reference_key = _reference_quant_key()
+    if reference_key is None:
+        return {}
+    references: dict[Any, Any] = {}
+    for entity in entities:
+        if entity.get("quant_key") != reference_key:
             continue
-        if metric == "decode" and key == "dflash2":
-            nospec_decode = (main.get("nospec") or {}).get("decode")
-            dflash_decode = (main.get("dflash2") or {}).get("decode")
-            if nospec_decode and dflash_decode is not None:
-                text += tr(" (×{ratio:.2f} vs nospec)", ratio=dflash_decode / nospec_decode)
-        entries.append(f"{name} {text}")
-    return " · ".join(entries) or "·"
-
-
-def _summary_main_line(main):
-    return tr(
-        "Baseline {quant} · {bucket} · decode tok/s: {decode} · prefill tok/s: {prefill}",
-        quant=val(main.get("quant")),
-        bucket=val(main.get("bucket") or "PANEL"),
-        decode=_summary_main_phase(main, "decode"),
-        prefill=_summary_main_phase(main, "prefill"),
-    )
+        row = (entity.get("buckets") or {}).get("PANEL")
+        placement = (
+            "mixed"
+            if row is not None and row.get("mixed")
+            else (row.get("placement") if row is not None else entity.get("placement"))
+        )
+        if placement != "1gpu":
+            continue
+        if ple != "all" and entity.get("ple") != ple:
+            continue
+        references.setdefault(entity.get("ple"), entity)
+    return references
 
 
 def _summary_pending_row(config, ple):
@@ -1085,8 +1134,9 @@ HELP_SECTIONS = (
             "START / NOW / Δ% = first and last other comparable run and now/start − 1; — = one run",
             "COMPARISON = decode tok/s of llama.cpp / Strata / Maya engines for the same bucket/PANEL and quant; "
             "currently only llama.cpp is filled from real history",
-            "BASELINE = reference decode/prefill summary line for the profile quant; "
             "PANEL = Spec-Bench panel (14 prompts, up to 128 new tokens, median over repeats, ratio-of-sums)",
+            "★ (ASCII *) = reference row (profile reference quant, 1gpu, PANEL, current PLE); "
+            "+5%/−12% = relative to that reference for the same bucket and mode, hidden when narrow",
             "· = no measurement; — = one comparable run / no Δ; ≈ = different quant, approximate comparison; "
             "? = unknown; mixed = mixed placement; … = running has not measured yet",
             "Summary uses real Spec-Bench measurements only; synthetic stays in detailed mode (v); "
@@ -1117,12 +1167,10 @@ def help_lines(width):
     return out[:-1] if out else out
 
 
-def _summary_intro(width, base_only, entities, main, ple_label, glossary=True):
+def _summary_intro(width, base_only, entities, ple_label, glossary=True):
     out = []
     filter_label = "BASE ONLY" if base_only else "all quants"
     out += _screen_title("Summary", (("PLE", ple_label), ("Filter", filter_label)), width)
-    if all(key in main for key in ("llama", "nospec", "dflash2")):
-        out += _wrapped_rows(_summary_main_line(main), width, ACCENT)
     if not entities:
         message = (
             "No base-quant measurements match these filters."
@@ -1133,7 +1181,9 @@ def _summary_intro(width, base_only, entities, main, ple_label, glossary=True):
     return out
 
 
-def _summary_vertical_rows(entity, show_ple, width, engine_index):
+def _summary_vertical_items(
+    entity, show_ple, engine_index, *, show_diffs=False, diffs_by_bucket=None, reference=False
+):
     quant = quant_segments(entity.get("quant"))
     running = any(
         row is not None and row.get("running") for row in entity["buckets"].values()
@@ -1145,7 +1195,7 @@ def _summary_vertical_rows(entity, show_ple, width, engine_index):
         tags.append(entity["ple"].upper())
     tags.append(val(entity.get("placement")))
     quant.append((f" · {' · '.join(tags)}", DIM))
-    out = wrap_item(quant, width)
+    items = [quant]
     if not entity.get("has_data"):
         segments = [
             ("  · ", DIM),
@@ -1162,14 +1212,18 @@ def _summary_vertical_rows(entity, show_ple, width, engine_index):
         ]
         for engine in SUMMARY_ENGINES:
             segments.extend([(f"  {engine} ", DIM), ("·", DIM)])
-        out.extend(wrap_item(segments, width))
-        return out
+        items.append(segments)
+        return items
     for bucket_index, bucket in enumerate(SUMMARY_FIXED_BUCKETS):
         row = entity["buckets"][bucket]
+        diffs = (diffs_by_bucket or {}).get(bucket, {})
         ns_start, ns_now, ns_delta = _summary_decode_cells((row or {}).get("nospec"))
         df_start, df_now, df_delta = _summary_decode_cells((row or {}).get("dflash2"))
+        ns_now = _with_relative(ns_now, diffs.get(("decode", "nospec")), show_diffs)
+        df_now = _with_relative(df_now, diffs.get(("decode", "dflash2")), show_diffs)
         branch = branch_text(last=bucket_index == len(SUMMARY_FIXED_BUCKETS) - 1)
-        segments = [(branch, BRANCH), (" ", TITLE), *bucket_segments(bucket), (" ", TITLE), ("ns ", DIM)]
+        bucket_segs = _bucket_cell(bucket, reference=reference and bucket == "PANEL" and row is not None)
+        segments = [(branch, BRANCH), (" ", TITLE), *bucket_segs, (" ", TITLE), ("ns ", DIM)]
         for index, cell in enumerate((ns_start, ns_now, ns_delta)):
             if index:
                 segments.append(("/", DIM))
@@ -1180,18 +1234,28 @@ def _summary_vertical_rows(entity, show_ple, width, engine_index):
                 segments.append(("/", DIM))
             segments.extend(cell)
         segments.append(("  pre ns ", DIM))
-        segments.extend(_summary_metric_cell(row, "prefill", "{:.1f}", "nospec"))
+        segments.extend(
+            _with_relative(
+                _summary_metric_cell(row, "prefill", "{:.1f}", "nospec"),
+                diffs.get(("prefill", "nospec")),
+                show_diffs,
+            )
+        )
         segments.append(("  pre df2 ", DIM))
-        segments.extend(_summary_metric_cell(row, "prefill", "{:.1f}", "dflash2"))
+        segments.extend(
+            _with_relative(
+                _summary_metric_cell(row, "prefill", "{:.1f}", "dflash2"),
+                diffs.get(("prefill", "dflash2")),
+                show_diffs,
+            )
+        )
         segments.append(("  acc df2 ", DIM))
         segments.extend(_summary_metric_cell(row, "accept", "{:.3f}", "dflash2"))
         for engine in SUMMARY_ENGINES:
             segments.append((f"  {engine} ", DIM))
-            segments.extend(
-                _summary_engine_cell(engine, entity, bucket, engine_index)
-            )
-        out.extend(wrap_item(segments, width))
-    return out
+            segments.extend(_summary_engine_cell(engine, entity, bucket, engine_index))
+        items.append(segments)
+    return items
 
 
 def _summary_engine_index(engines):
@@ -1230,7 +1294,18 @@ def _summary_placement_cell(placement, dim=False):
 
 
 def _summary_grid_row(
-    entity, bucket, row, show_ple, engine_index, entity_placement, *, placeholder=False, quant_cell=None
+    entity,
+    bucket,
+    row,
+    show_ple,
+    engine_index,
+    entity_placement,
+    *,
+    placeholder=False,
+    quant_cell=None,
+    show_diffs=False,
+    diffs=None,
+    reference=False,
 ):
     cells = [quant_cell if quant_cell is not None else quant_segments(entity.get("quant"))]
     if show_ple:
@@ -1245,16 +1320,32 @@ def _summary_grid_row(
             else (row.get("placement") if row is not None else entity_placement)
         )
         cells.append(_summary_placement_cell(placement))
-        cells.append(bucket_segments(bucket))
+        cells.append(_bucket_cell(bucket, reference=reference))
+    diffs = diffs or {}
     ns_start, ns_now, ns_delta = _summary_decode_cells((row or {}).get("nospec"))
     df_start, df_now, df_delta = _summary_decode_cells((row or {}).get("dflash2"))
+    ns_now = _with_relative(ns_now, diffs.get(("decode", "nospec")), show_diffs)
+    df_now = _with_relative(df_now, diffs.get(("decode", "dflash2")), show_diffs)
     cells.extend([ns_start, ns_now, ns_delta, df_start, df_now, df_delta])
-    cells.append(_summary_metric_cell(row, "prefill", "{:.1f}", "nospec"))
-    cells.append(_summary_metric_cell(row, "prefill", "{:.1f}", "dflash2"))
+    cells.append(
+        _with_relative(
+            _summary_metric_cell(row, "prefill", "{:.1f}", "nospec"),
+            diffs.get(("prefill", "nospec")),
+            show_diffs,
+        )
+    )
+    cells.append(
+        _with_relative(
+            _summary_metric_cell(row, "prefill", "{:.1f}", "dflash2"),
+            diffs.get(("prefill", "dflash2")),
+            show_diffs,
+        )
+    )
     cells.append(_summary_metric_cell(row, "accept", "{:.3f}", "dflash2"))
     engine_bucket = "·" if placeholder else bucket
     cells.extend(_summary_engine_cell(engine, entity, engine_bucket, engine_index) for engine in SUMMARY_ENGINES)
     return cells
+
 
 
 def summary_lines(history, width, *, sort="decode", base_only=False, summary_ple="iq4_nl", glossary=True):
@@ -1262,13 +1353,7 @@ def summary_lines(history, width, *, sort="decode", base_only=False, summary_ple
     ple = _normalize_ple(summary_ple)
     entities, show_ple = _summary_entities(data, ple, base_only)
     ple_label = "ALL" if ple == "all" else ple.upper()
-    main: Any = {}
-    if ple != "all":
-        main = (data.get("main_by_ple") or {}).get(ple)
-        if main is None:
-            main = data.get("main")
-        main = main or {}
-    out = _summary_intro(width, base_only, entities, main, ple_label, glossary=glossary)
+    out = _summary_intro(width, base_only, entities, ple_label, glossary=glossary)
     if not entities:
         return out
     engine_index = _summary_engine_index(data.get("engines") or [])
@@ -1289,71 +1374,107 @@ def summary_lines(history, width, *, sort="decode", base_only=False, summary_ple
         "df2",
         *SUMMARY_ENGINES,
     ]
-    entity_groups = []
-    table_rows = []
-    for entity in entities:
-        entity_placement = val(entity.get("placement"))
-        entity_rows = []
-        if entity.get("has_data"):
-            for bucket_index, bucket in enumerate(SUMMARY_FIXED_BUCKETS):
-                if bucket_index == 0:
-                    quant_cell = quant_segments(entity.get("quant"))
-                else:
-                    branch = branch_text(last=bucket_index == len(SUMMARY_FIXED_BUCKETS) - 1)
-                    quant_cell = [(branch, BRANCH)]
+    reference_key = _reference_quant_key()
+    reference_entities = _reference_entities(entities, ple)
+
+    def is_reference(entity):
+        return reference_entities.get(entity.get("ple")) is entity
+
+    def entity_diffs(entity, bucket):
+        if reference_key is None or entity.get("quant_key") == reference_key:
+            return {}
+        reference = reference_entities.get(entity.get("ple"))
+        if reference is None:
+            return {}
+        return _relative_diffs(
+            (entity.get("buckets") or {}).get(bucket),
+            (reference.get("buckets") or {}).get(bucket),
+        )
+
+    def build_horizontal(show_diffs):
+        entity_groups = []
+        table_rows = []
+        for entity in entities:
+            entity_placement = val(entity.get("placement"))
+            entity_rows = []
+            if entity.get("has_data"):
+                for bucket_index, bucket in enumerate(SUMMARY_FIXED_BUCKETS):
+                    if bucket_index == 0:
+                        quant_cell = quant_segments(entity.get("quant"))
+                    else:
+                        branch = branch_text(last=bucket_index == len(SUMMARY_FIXED_BUCKETS) - 1)
+                        quant_cell = [(branch, BRANCH)]
+                    row = entity["buckets"][bucket]
+                    cells = _summary_grid_row(
+                        entity,
+                        bucket,
+                        row,
+                        show_ple,
+                        engine_index,
+                        entity_placement,
+                        quant_cell=quant_cell,
+                        show_diffs=show_diffs,
+                        diffs=entity_diffs(entity, bucket),
+                        reference=is_reference(entity) and bucket == "PANEL" and row is not None,
+                    )
+                    entity_rows.append(cells)
+                    table_rows.append(cells)
+            else:
                 cells = _summary_grid_row(
                     entity,
-                    bucket,
-                    entity["buckets"][bucket],
+                    "·",
+                    None,
                     show_ple,
                     engine_index,
                     entity_placement,
-                    quant_cell=quant_cell,
+                    placeholder=True,
                 )
                 entity_rows.append(cells)
                 table_rows.append(cells)
-        else:
-            cells = _summary_grid_row(
-                entity,
-                "·",
-                None,
-                show_ple,
-                engine_index,
-                entity_placement,
-                placeholder=True,
-            )
-            entity_rows.append(cells)
-            table_rows.append(cells)
-        entity_groups.append((entity, entity_rows))
-    widths = [
-        max([len(label)] + [segment_width(cells[i]) for cells in table_rows])
-        for i, label in enumerate(header)
-    ]
-    first_numeric = len(header) - (9 + len(SUMMARY_ENGINES))
+            entity_groups.append((entity, entity_rows))
+        return entity_groups, table_rows
+
     zone_titles = ("DECODE nospec", "DECODE dflash2", "PREFILL tok/s", "ACCEPT avg", tr("COMPARISON"))
-    starts = (
-        first_numeric,
-        first_numeric + 3,
-        first_numeric + 6,
-        first_numeric + 8,
-        first_numeric + 9,
-    )
     spans = (3, 3, 2, 1, 3)
-    for start, title, span in zip(starts, zone_titles, spans, strict=False):
-        if span == 1:
-            widths[start] = max(widths[start], len(title))
-        elif sum(widths[start : start + span]) + 2 * (span - 1) < len(title):
-            widths[start + span - 1] += len(title) - (sum(widths[start : start + span]) + 2 * (span - 1))
-    boundaries = set(starts)
-    need = sum(widths) + 2 * (len(widths) - 1) + len(boundaries)
-    if width >= need:
-        extra = width - need
+
+    def table_layout(table_rows):
+        widths = [
+            max([len(label)] + [segment_width(cells[i]) for cells in table_rows])
+            for i, label in enumerate(header)
+        ]
+        first_numeric = len(header) - (9 + len(SUMMARY_ENGINES))
+        starts = (
+            first_numeric,
+            first_numeric + 3,
+            first_numeric + 6,
+            first_numeric + 8,
+            first_numeric + 9,
+        )
+        for start, title, span in zip(starts, zone_titles, spans, strict=False):
+            if span == 1:
+                widths[start] = max(widths[start], len(title))
+            elif sum(widths[start : start + span]) + 2 * (span - 1) < len(title):
+                widths[start + span - 1] += len(title) - (sum(widths[start : start + span]) + 2 * (span - 1))
+        boundaries = set(starts)
+        need = sum(widths) + 2 * (len(widths) - 1) + len(boundaries)
+        return dict(widths=widths, first_numeric=first_numeric, starts=starts, boundaries=boundaries, need=need)
+
+    entity_groups, table_rows = build_horizontal(True)
+    layout = table_layout(table_rows)
+    if width < layout["need"]:
+        entity_groups, table_rows = build_horizontal(False)
+        layout = table_layout(table_rows)
+    if width >= layout["need"]:
+        widths = layout["widths"]
+        first_numeric = layout["first_numeric"]
+        boundaries = layout["boundaries"]
+        extra = width - layout["need"]
         pad, tail = divmod(extra, len(widths))
         if extra:
             widths = [size + pad + (i >= len(widths) - tail) for i, size in enumerate(widths)]
         zones = [("", WHITE, 0, first_numeric)]
         zone_colors = (BLUE, BLUE, MODIFIER, ACCENT, ACCENT)
-        for start, title, color, span in zip(starts, zone_titles, zone_colors, spans, strict=False):
+        for start, title, color, span in zip(layout["starts"], zone_titles, zone_colors, spans, strict=False):
             zones.append((title, color, start, start + span))
         title_segs, rule_segs = _zone_header_rows(widths, zones, {})
         out.append(title_segs)
@@ -1376,9 +1497,27 @@ def summary_lines(history, width, *, sort="decode", base_only=False, summary_ple
             for cells in entity_rows:
                 out.append(layout_line(cells, widths, first_numeric, boundaries))
     else:
+        def vertical_prepare(show_diffs):
+            prepared = []
+            for entity in entities:
+                diffs = {bucket: entity_diffs(entity, bucket) for bucket in SUMMARY_FIXED_BUCKETS}
+                items = _summary_vertical_items(
+                    entity,
+                    show_ple,
+                    engine_index,
+                    show_diffs=show_diffs,
+                    diffs_by_bucket=diffs,
+                    reference=is_reference(entity),
+                )
+                prepared.append((entity, items))
+            return prepared
+
+        prepared = vertical_prepare(True)
+        if any(segment_width(item) > width for _, items in prepared for item in items):
+            prepared = vertical_prepare(False)
         previous_model = None
         previous_recipe = None
-        for entity in entities:
+        for entity, items in prepared:
             model = _display_model(entity.get("model"))
             if model != previous_model:
                 description = quantmeta.model_info(entity.get("model")).get("description", "")
@@ -1390,7 +1529,8 @@ def summary_lines(history, width, *, sort="decode", base_only=False, summary_ple
                 heading = quantmeta.recipe_heading(recipe_key, entity.get("author"))
                 out += _wrapped_rows(f"  {heading}", width, MODIFIER)
                 previous_recipe = recipe_key
-            out.extend(_summary_vertical_rows(entity, show_ple, width, engine_index))
+            for item in items:
+                out.extend(wrap_item(item, width))
     return out
 
 def history_lines(

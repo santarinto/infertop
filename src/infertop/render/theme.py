@@ -37,8 +37,9 @@ NORMAL, TITLE, GOOD, BAD, ACCENT, DIM, BAND, WHITE, BLUE, MODIFIER, DOWN = range
     BUCKET_K,
     STATUS_BAR,
     KEY,
-) = range(25, 33)
-STYLE_COUNT = 33
+    REFERENCE,
+) = range(25, 34)
+STYLE_COUNT = 34
 NO_ESTIMATE = "no estimate"
 
 # Human-readable semantic roles. The legacy style names above remain exported
@@ -71,6 +72,7 @@ ROLE_STYLES = {
     "bucket_k": BUCKET_K,
     "branch": BRANCH,
     "key": KEY,
+    "reference": REFERENCE,
 }
 
 # Catppuccin Mocha, mapped to the closest xterm-256 indices.
@@ -93,6 +95,7 @@ _CATPPUCCIN_MOCHA_256 = {
     BUCKET_K: 242,  # overlay0
     STATUS_BAR: 111,  # blue
     KEY: 223,  # yellow
+    REFERENCE: 224,  # rosewater
     QUANT_FAMILY_Q: 218,  # pink
     QUANT_FAMILY_IQ: 141,  # purple
     QUANT_BIT_1: 117,  # sky
@@ -129,6 +132,7 @@ _TOKYO_NIGHT_256 = {
     BUCKET_K: 241,
     STATUS_BAR: 111,
     KEY: 179,
+    REFERENCE: 212,  # pink
     QUANT_FAMILY_Q: 204,  # pink/red
     QUANT_FAMILY_IQ: 141,  # purple
     QUANT_BIT_1: 117,  # cyan (cool)
@@ -164,6 +168,7 @@ _SIXTEEN = {
     BUCKET_K: 8,
     STATUS_BAR: 4,
     KEY: 3,
+    REFERENCE: 13,
     QUANT_FAMILY_Q: 13,
     QUANT_FAMILY_IQ: 5,
     QUANT_BIT_1: 6,
@@ -199,6 +204,7 @@ _EIGHT = {
     BUCKET_K: 7,
     STATUS_BAR: 4,
     KEY: 3,
+    REFERENCE: 5,
     QUANT_FAMILY_Q: 5,
     QUANT_FAMILY_IQ: 4,
     QUANT_BIT_1: 6,
@@ -270,6 +276,7 @@ def style_attrs() -> dict[int, Any]:
             BUCKET_K: curses.A_DIM,
             STATUS_BAR: curses.A_REVERSE,
             KEY: curses.A_REVERSE | curses.A_BOLD,
+            REFERENCE: curses.A_BOLD,
             QUANT_FAMILY_Q: curses.A_BOLD,
             QUANT_FAMILY_IQ: curses.A_BOLD,
             QUANT_BIT_1: curses.A_BOLD,

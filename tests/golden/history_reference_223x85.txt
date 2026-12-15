@@ -1,0 +1,14 @@
+infertop · History · Summary   PLE: IQ4_NL · Filter: all quants
+                                         │             DECODE nospec             │              DECODE dflash2             │            PREFILL tok/s            │    ACCEPT avg    │                 COMPARISON               
+                                         │ ───────────────────────────────────── │ ─────────────────────────────────────── │ ─────────────────────────────────── │ ──────────────── │ ─────────────────────────────────────────
+QUANT           PLACE       BUCKET       │      START              NOW        Δ% │       START               NOW        Δ% │               ns                df2 │              df2 │       llama.cpp        Strata        Maya
+Qwen4-35B-A3B · Qwen base model (Alibaba), MoE 35B/3B active, arch qwen4_moe/qwen4exp
+  UD · Unsloth Dynamic
+UD-IQ2_XS       1gpu        PANEL        │          —       110.0 +10%         — │           —        180.0 −10%         — │       900.0 −10%        2200.0 +10% │                · │               ·             ·           ·
+├─              1gpu        2K           │          —       100.0 +25%         — │           —             180.0         — │         800.0 0%             1800.0 │                · │               ·             ·           ·
+├─              1gpu        4K           │          —            100.0         — │           ·                 ·         · │           1000.0                  · │                · │               ·             ·           ·
+└─              1gpu        32K          │          ·                ·         · │           ·                 ·         · │                ·                  · │                · │               ·             ·           ·
+UD-IQ4_XS       1gpu        PANEL ★      │          —            100.0         — │           —             200.0         — │           1000.0             2000.0 │                · │               ·             ·           ·
+├─              1gpu        2K           │          —             80.0         — │           ·                 ·         · │            800.0                  · │                · │               ·             ·           ·
+├─              1gpu        4K           │          ·                ·         · │           ·                 ·         · │                ·                  · │                · │               ·             ·           ·
+└─              1gpu        32K          │          ·                ·         · │           ·                 ·         · │                ·                  · │                · │               ·             ·           ·

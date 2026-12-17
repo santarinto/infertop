@@ -200,7 +200,7 @@ def run_signature(folder):
 
 
 def available_runs(root, db):
-    records = {r["run_id"]: r for r in read_runs(db)}
+    records = {r["run_id"]: r for r in read_runs(db) if r.get("kind") != "q4opt"}
     # Show selected and in-progress output immediately. The timer only writes
     # terminal metadata; this overlay is read-only and can also bridge its lag.
     for meta in metadata(root):

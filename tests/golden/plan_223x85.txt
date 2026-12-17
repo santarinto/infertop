@@ -82,4 +82,4 @@ PROMPT | IN tok | MODE     | OUT tok |   tok/s | accept ---- TAIL---   DYNAMICS 
                                                                                                                                                   . gsm base-q8_0 f16                   . he base-q8_0 f16
                                                                                                                                                   . gsm base-q8_0 iq4_nl                . he base-q8_0 iq4_nl
                                                                                                                                                   . gsm base-q8_0 q8_0                  . he base-q8_0 q8_0
- 2/5   1 overview   2 plan   3 tail   4 history   5 quality   arrows scroll   ? help   |   no estimate   ~ estimate   |   refresh 2s  q quit   223x85
+ 2/6   1 overview   2 plan   3 tail   4 history   5 quality   6 q4opt   arrows scroll   ? help   |   no estimate   ~ estimate   |   refresh 2s  q quit   223x85

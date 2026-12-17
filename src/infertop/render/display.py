@@ -102,6 +102,7 @@ from infertop.render.history import speed_cells as speed_cells
 from infertop.render.history import speed_delta as speed_delta
 from infertop.render.history import summary_lines as summary_lines
 from infertop.render.history import table_value as table_value
+from infertop.render.q4opt import q4opt_lines as q4opt_lines
 from infertop.render.theme import style_fg_colors as style_fg_colors
 
 
@@ -138,7 +139,7 @@ def wide_layout(height, width):
     return width >= 136 and height >= 32
 
 
-PAGE_NAMES = ["OVERVIEW", "PLAN", "TAIL", "HISTORY", "QUALITY"]
+PAGE_NAMES = ["OVERVIEW", "PLAN", "TAIL", "HISTORY", "QUALITY", "Q4OPT"]
 
 
 def footer_text(
@@ -168,13 +169,13 @@ def footer_text(
     if notice:
         prefix = ellipsize(notice, room - 2) if room > 2 else ""
     else:
-        navigation = "" if history_only else "1 overview   2 plan   3 tail   4 history   5 quality"
-        full = f" {page + 1}/5" + (f"   {navigation}" if navigation else "")
-        compact = "" if history_only else " 1 main  2 plan  3 tail  4 history  5 quality"
-        short = "" if history_only else " 1  2  3  4  5"
+        navigation = "" if history_only else "1 overview   2 plan   3 tail   4 history   5 quality   6 q4opt"
+        full = f" {page + 1}/6" + (f"   {navigation}" if navigation else "")
+        compact = "" if history_only else " 1 main  2 plan  3 tail  4 history  5 quality  6 q4opt"
+        short = "" if history_only else " 1  2  3  4  5  6"
         if page == 3:
             hints = _history_status_hints(summary=summary, history_only=history_only)
-            full = f" {page + 1}/5  " + "  ".join(f"{key} {label}" for key, label in hints)
+            full = f" {page + 1}/6  " + "  ".join(f"{key} {label}" for key, label in hints)
             compact = " " + "  ".join(f"{key}:{label}" for key, label in hints)
             short = " " + " ".join(key for key, _label in hints[:4])
         else:
@@ -210,7 +211,7 @@ def _history_status_hints(summary=True, history_only=False):
             ("Enter", tr("Expand")),
         ]
     if not history_only:
-        hints.append(("1..5", tr("Pages")))
+        hints.append(("1..6", tr("Pages")))
     hints.append(("q", tr("Quit")))
     return tuple(hints)
 
@@ -359,7 +360,7 @@ def frame(
                 x += len(txt)
         return rows, start
 
-    if page in (3, 4):
+    if page in (3, 4, 5):
         anchors: dict[str, int] = {}
         if page == 3:
             body = history_lines(
@@ -387,9 +388,11 @@ def frame(
             start = min(scroll, limit)
             view = body[start : start + height - 1]
         else:
-            body = [[(f"[{page + 1}] {PAGE_NAMES[page]}", BAND)]] + quality_lines(
-                s.get("history", {}).get("quality", {}), width
-            )
+            if page == 4:
+                extra_lines = quality_lines(s.get("history", {}).get("quality", {}), width)
+            else:
+                extra_lines = q4opt_lines(s.get("history", {}).get("q4opt") or {}, width)
+            body = [[(f"[{page + 1}] {PAGE_NAMES[page]}", BAND)]] + extra_lines
             limit = max(0, len(body) - height + 1)
             start = min(scroll, limit)
             view = body[:1] + body[start + 1 : start + height - 1]
@@ -874,10 +877,10 @@ def tui(
             elif key in (ord("?"), ord("h"), ord("H")):
                 help_open = True
                 scroll = 0
-            elif key in (ord("1"), ord("2"), ord("3"), ord("4"), ord("5")) and not history_only:
+            elif key in (ord("1"), ord("2"), ord("3"), ord("4"), ord("5"), ord("6")) and not history_only:
                 page, scroll = key - ord("1"), 0
             elif key in (curses.KEY_LEFT, curses.KEY_RIGHT) and not history_only:
-                page, scroll = (page + (1 if key == curses.KEY_RIGHT else -1)) % 5, 0
+                page, scroll = (page + (1 if key == curses.KEY_RIGHT else -1)) % len(PAGE_NAMES), 0
             elif key == 9 and page == 3:
                 extra = not extra
                 scroll = 0

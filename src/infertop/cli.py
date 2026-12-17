@@ -21,7 +21,7 @@ from infertop import __version__, runtime  # noqa: E402
 from infertop.config import default_data_dir, load_settings  # noqa: E402
 from infertop.render import display  # noqa: E402
 from infertop.render.theme import THEME_NAMES  # noqa: E402
-from infertop.services import history  # noqa: E402
+from infertop.services import history, q4opt  # noqa: E402
 from infertop.services.monitor import REFRESH_SECONDS, Monitor  # noqa: E402
 from infertop.sources import timeline as events  # noqa: E402
 
@@ -51,7 +51,7 @@ def changes(s):
     )
 
 
-def samples(session, history_view, stop):
+def samples(session, history_view, stop, q4opt_view=None):
     refresh: float = 0.0
     data = {}
     while not stop.is_set():
@@ -60,6 +60,11 @@ def samples(session, history_view, stop):
                 data = history_view(False)
             except (OSError, sqlite3.Error, ValueError):
                 data = {"error": "History unavailable"}
+            if q4opt_view is not None:
+                try:
+                    data["q4opt"] = q4opt_view()
+                except (OSError, sqlite3.Error, ValueError):
+                    data["q4opt"] = {"records": [], "count": 0}
             refresh = time.monotonic() + 10
         snap = session.snapshot() if session else {}
         snap["history"] = data
@@ -127,11 +132,14 @@ def main():
     argv = sys.argv[1:]
     ingest = argv[:1] == ["ingest"]
     migrate_storage = argv[:1] == ["migrate-storage"]
+    import_q4opt = argv[:1] == ["import-q4opt"]
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("run_id", nargs="?")
     parser.add_argument("--history", action="store_true", help="inference trends and archived runs")
     parser.add_argument("--backfill", action="store_true", help="re-read every finished run (ingest)")
     parser.add_argument("--quality", action="store_true", help="quality (eval) history screen")
+    parser.add_argument("--q4opt", action="store_true", help="q4opt panel benchmark summary screen")
+    parser.add_argument("--q4opt-dir", metavar="PATH", help="q4opt sources directory for import-q4opt")
     parser.add_argument("--gate-b", metavar="RUN_ID", help="ingest Gate B accuracy JSONs from a run as kind=eval")
     parser.add_argument("--manual", metavar="JSON", help="record documented metrics without a raw run (ingest)")
     parser.add_argument("--source", choices=sorted(history.history_parse.SOURCES))
@@ -198,9 +206,10 @@ def main():
     parser.add_argument("--feed", action="store_true", help=argparse.SUPPRESS)
     parser.epilog = (
         "infertop ingest [RUN_ID] [--backfill] stores completed runs; "
+        "infertop import-q4opt imports q4opt panel results; "
         "infertop migrate-storage --from sqlite:PATH --to postgres copies history"
     )
-    args = parser.parse_args(argv[1:] if (ingest or migrate_storage) else argv)
+    args = parser.parse_args(argv[1:] if (ingest or migrate_storage or import_q4opt) else argv)
     overrides = {
         "root": Path(args.root).expanduser() if args.root else None,
         "db": Path(args.db).expanduser() if args.db else None,
@@ -236,6 +245,23 @@ def main():
             parser.error(str(error))
         print(history.encoded(result))
         return
+    if import_q4opt:
+        q4opt_root = (
+            Path(args.q4opt_dir).expanduser()
+            if args.q4opt_dir
+            else settings.root / "q4opt"
+            if settings.root is not None
+            else None
+        )
+        if q4opt_root is None:
+            parser.error("import-q4opt requires --q4opt-dir, --root or a configured root")
+        try:
+            storage = history.open_storage(settings, db=Path(args.db).expanduser() if args.db else None)
+            result = q4opt.import_dir(q4opt_root, storage)
+        except (OSError, ValueError, RuntimeError) as error:
+            parser.error(str(error))
+        print(history.encoded(result))
+        return
     if args.include_synthetic and args.hide_synthetic:
         parser.error("use either --hide-synthetic or --include-synthetic")
     if args.jsonl != args.follow and not (args.follow and args.plain):
@@ -259,7 +285,7 @@ def main():
         parser.error("--manual requires ingest without --backfill or a run ID")
     if args.compare and not args.run_id:
         parser.error("--compare requires the selected run ID")
-    if (args.history or args.quality or ingest) and args.follow:
+    if (args.history or args.quality or args.q4opt or ingest) and args.follow:
         parser.error("--follow requires a live monitor")
     interactive = (
         not (ingest or args.json or args.jsonl or args.plain or args.feed)
@@ -343,6 +369,15 @@ def main():
             include_synthetic=not args.hide_synthetic,
         )
 
+    if args.q4opt and not (interactive or args.feed):
+        data = q4opt.load(db)
+        if args.json:
+            print(history.encoded(data))
+        else:
+            lines = display.q4opt_lines(data, args.width)
+            print("\n".join("".join(txt for txt, _ in row) for row in lines))
+        return
+
     if args.quality and not (interactive or args.feed):
         data = history_view(False)
         if args.json:
@@ -375,13 +410,17 @@ def main():
     session = (
         None if args.history else Monitor(root, args.run_id, not args.no_gpu, follow_latest=interactive or args.feed)
     )
+
+    def q4opt_view():
+        return q4opt.load(db)
+
     if interactive:
         return curses.wrapper(
             lambda win: display.tui(
                 win,
-                lambda stop: samples(session, history_view, stop),
+                lambda stop: samples(session, history_view, stop, q4opt_view),
                 args.history,
-                initial_page=4 if args.quality else None,
+                initial_page=5 if args.q4opt else 4 if args.quality else None,
                 initial_base_only=args.base_only,
                 initial_summary=not detailed_mode,
                 initial_prompt_min=args.prompt_min,
@@ -400,7 +439,7 @@ def main():
             def wait(self, seconds):
                 select.select([sys.stdin], [], [], seconds)
 
-        for sample in samples(session, history_view, FeedStop()):
+        for sample in samples(session, history_view, FeedStop(), q4opt_view):
             print(history.encoded(sample), flush=True)
         return
     if session is None:

@@ -3248,7 +3248,7 @@ class HistoryPolishTests(unittest.TestCase):
         wide_rows, _ = display.frame({"history": data}, [], 3, 0, 24, 223)
         wide_footer = wide_rows[-1]
         wide_text = "".join(text for _, text, _ in wide_footer)
-        for hint in ("? Help", "v View", "e PLE", "b Base", "q Quit", "1..5 Pages"):
+        for hint in ("? Help", "v View", "e PLE", "b Base", "q Quit", "1..6 Pages"):
             self.assertIn(hint, wide_text)
         for inactive in ("Tab Metrics", "p Prompt", "c Changes", "l Legacy", "i Details"):
             self.assertNotIn(inactive, wide_text)
@@ -3278,7 +3278,7 @@ class HistoryPolishTests(unittest.TestCase):
         self.assertNotIn("e PLE", detailed_text)
         history_only_rows, _ = display.frame({"history": data}, [], 3, 0, 24, 223, history_only=True)
         history_only_text = "".join(text for _, text, _ in history_only_rows[-1])
-        self.assertNotIn("1..5 Pages", history_only_text)
+        self.assertNotIn("1..6 Pages", history_only_text)
 
     def test_theme_roles_fallbacks_and_no_color(self):
         self.assertEqual(theme.normalize_theme("tokyo-night"), "tokyo-night")

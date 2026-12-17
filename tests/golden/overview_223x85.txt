@@ -82,4 +82,4 @@ PROMPT | IN tok | MODE     | OUT tok |   tok/s | accept ---- TAIL---   DYNAMICS 
                                                                                                                                                   . gsm cyber-q4km q8_0                 . he cyber-q4km q8_0
                                                                                                                                                   . gsm base-q6 bf16                    . he base-q6 bf16
                                                                                                                                                   . gsm base-q6 f16                     . he base-q6 f16
- 1/5   1 overview   2 plan   3 tail   4 history   5 quality   arrows scroll   ? help   |   no estimate   ~ estimate   |   refresh 2s  q quit   223x85
+ 1/6   1 overview   2 plan   3 tail   4 history   5 quality   6 q4opt   arrows scroll   ? help   |   no estimate   ~ estimate   |   refresh 2s  q quit   223x85

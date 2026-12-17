@@ -15,4 +15,4 @@ GPU0    0%  1275 MHz   53°C   2867 / 23040 MiB
 3147505  S  python3              01:02:05
 3177875  D  qwen4_fast_iq_s      00:02:20
 FINISHED  4 stages + 26/96 cells
- 1  2  3  4  5  q quit   50x18
+ 1  2  3  4  5  6  q quit   50x18

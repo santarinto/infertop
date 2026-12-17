@@ -19,6 +19,18 @@ CATALOG: dict[str, str] = {
         "speed 16 = control+panel × 4 PLE × 2 режима · quality 8 = GSM8K/HumanEval × 4 PLE"
     ),
     "then: ARC ×{arcs} · KLD ×{klds} — no estimate": "затем: ARC ×{arcs} · KLD ×{klds} — оценки нет",
+    "Q4OPT / panel benchmarks ({count} records, sorted by DECODE ratio-of-sums ↓)": (
+        "Q4OPT / панельные бенчмарки ({count} записей, сортировка по DECODE ratio-of-sums ↓)"
+    ),
+    "{count} reduced-protocol rows (~): warmup 1 + measured 1 round, not directly comparable with 3-round rows": (
+        "{count} строк с сокращённым протоколом (~): прогрев 1 + 1 замерный круг, напрямую не сравнимо с 3 кругами"
+    ),
+    "No q4opt measurements (run: infertop import-q4opt)": (
+        "Нет замеров q4opt (запустите: infertop import-q4opt)"
+    ),
+    "ros = ratio-of-sums; med = median of 14 per-prompt medians; · = not available; ~ = reduced protocol": (
+        "ros = ratio-of-sums; med = медиана 14 медиан по промптам; · = нет данных; ~ = сокращённый протокол"
+    ),
     "FINISHED  {stages} stages + {speed_done}/{speed_total} cells": (
         "FINISHED  {stages} стадий + {speed_done}/{speed_total} клеток"
     ),

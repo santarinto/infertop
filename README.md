@@ -17,7 +17,7 @@ The monitor is strictly an observer:
 - Stage commands and arbitrary log text are sanitized before display; tail/projection lines are truncated and the current process command line has absolute paths reduced to basenames.
 - The only subprocess used by the core is a fixed, read-only `nvidia-smi --query-gpu=...` call. `--no-gpu` disables it.
 - The only network operation is the optional SSH transport configured by the user (`--ssh-host` / `ssh.host`); no data is sent anywhere else.
-- History writes (`infertop ingest`) only touch the configured SQLite database. The optional progress writer (`python -m infertop.writer.progress`) is separate and opt-in for new jobs.
+- History and q4opt writes (`infertop ingest`, `infertop import-q4opt`) only touch the configured storage database (SQLite or PostgreSQL). The optional progress writer (`python -m infertop.writer.progress`) is separate and opt-in for new jobs. The q4opt importer reads its source tree strictly read-only.
 
 ## Installation
 
@@ -86,6 +86,8 @@ Or put the same values in `~/.config/infertop/config.toml` (see [Configuration](
 | `infertop ingest [RUN_ID] [--backfill]` | Archive finished runs into SQLite. `--backfill` re-reads everything and refreshes legacy/summary imports. |
 | `infertop ingest --gate-b RUN_ID` | Import accuracy JSON artifacts from a run as an `eval` record. |
 | `infertop ingest --manual JSON` | Record documented measurements without a raw run directory. |
+| `infertop import-q4opt [--q4opt-dir PATH]` | Idempotently import nightly q4opt panel benchmarks from the read-only source tree (default: `<root>/q4opt`). |
+| `infertop --q4opt` | q4opt summary screen sorted by decode (also `--plain`, `--json`; TUI page `6`). |
 
 The history screen uses one header line (`infertop · History · Summary` plus labelled state such as `PLE: IQ4_NL · Filter: all quants`), a quant tree (`├─`/`└─`, ASCII `|-`/`` `- `` fallback) with the quant name only on the first bucket row, and an inverted status bar with highlighted contextual keys (only keys active on the current screen and summary/detailed mode are shown, e.g. `? Help`, `v View`, `e PLE` in summary). The reference row (the profile reference quant on `1gpu`, `PANEL`, current PLE) is marked `★` (ASCII `*`) and highlighted across the full table width with the soft `reference_bg` surface plus accent name; other quant rows show dim relative percentages (e.g. `+5%`/`−12%`) against the reference for the same bucket and mode in a fixed-width subfield right of the right-aligned number. Percentages are hidden first on narrow windows; 16-color terminals use bold and `NO_COLOR` keeps bold + `★`. On narrow windows status-bar hints truncate from the tail while `? Help` stays visible; the full quant notation, column legend and symbols live in the help overlay.
 
@@ -99,7 +101,7 @@ The layout adapts to terminal size (minimum 50×10; wide dashboard from 136×32,
 
 | Key | Action |
 |---|---|
-| `1`..`5` | Switch pages: overview, plan, tail, history, quality |
+| `1`..`6` | Switch pages: overview, plan, tail, history, quality, q4opt |
 | `←` / `→` | Previous/next page (when not in history-only mode) |
 | `↑` / `↓`, `PgUp` / `PgDn`, `Home` | Scroll |
 | `Tab` | History detailed view: toggle additional metrics (`ACCEPT`, `TTFT`, `VRAM`, `RSS`) |
@@ -116,6 +118,37 @@ The layout adapts to terminal size (minimum 50×10; wide dashboard from 136×32,
 | `?` / `h` | Help overlay with quant notation, columns and symbols |
 | `Esc` | Close help overlay |
 | `q` | Quit |
+
+## q4opt panel results
+
+`infertop import-q4opt` reads the nightly q4opt benchmark tree without modifying it. The default directory is `<root>/q4opt`; override it with `--q4opt-dir PATH`. Supported sources:
+
+- `llama-quants/results/*.json` (excluding `*.responses.json`), with `llama_quants_summary.json` used for placement metadata;
+- `quant-run/results/*.json` (raw per-prompt cells);
+- `competitor/bench/panel_*.summary.json`;
+- `competitor/glm-ds/bench/*.summary.json`;
+- `llama-fresh/bench/summary_*.json` and `engine_rc5_panel_*.json`.
+
+Each unique `(engine, model, quant, mode)` pair is stored as one `kind="q4opt"` record, keyed deterministically so repeated imports update nothing. Records carry engine/model/quant/mode, prefill and decode ratio-of-sums and prompt medians, accept, placement/VRAM when available, protocol (`panel-engine_rc5-v1`), the `reduced` flag (warmup 1 + measured 1 round), and the relative `source_path`. Raw cell formats are aggregated with the same task-type weighted ratio-of-sums formula as the source reports. `infertop --q4opt` (or TUI page `6`) shows the summary table sorted by decode ratio-of-sums; `~` marks reduced-protocol rows.
+
+## Run metadata (`meta.json`) for agents
+
+The live monitor discovers immediate child folders of the configured `root` that contain a regular file `meta.json` (not a symlink). Use the folder name as the run ID (letters, digits, `_`, `.`, `-`, max 128 chars) and write:
+
+```json
+{
+  "run_id": "<folder-name>",
+  "status": "running",
+  "start_ts": "2026-12-17T01:00:00Z",
+  "exit_code": null,
+  "pgid": 12345,
+  "start_ticks": "123456",
+  "boot_id": "<contents of /proc/sys/kernel/random/boot_id>",
+  "cmd": ["bash", "/path/to/launcher.sh"]
+}
+```
+
+`status` is one of `running`, `done`, `failed`, `stopped`. `pgid`/`start_ticks`/`boot_id` lock liveness checks to the actual leader process; use `null`/omit them for finished runs. `cmd` is an argv list (no shell string, no secrets). Write updates atomically (temporary file + rename), and set `status`/`exit_code` when the run ends. infertop never writes this file.
 
 ## Configuration
 

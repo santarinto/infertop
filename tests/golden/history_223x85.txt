@@ -82,4 +82,4 @@ CYBER-Q4_K_M         1gpu          PANEL         │            —         88.0
 
 
 
-? Help  v View  e PLE  b Base  1..5 Pages  q Quit                                                                                                                                                                       223x85
+? Help  v View  e PLE  b Base  1..6 Pages  q Quit                                                                                                                                                                       223x85

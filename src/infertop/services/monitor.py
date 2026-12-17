@@ -2,6 +2,7 @@
 
 import os
 import re
+import shlex
 import time
 from collections import deque
 from datetime import UTC, datetime
@@ -98,6 +99,71 @@ def quant_from_script(script_text):
     pack = m.group(1).rsplit("/", 1)[-1]
     convert = getattr(runtime.profile(), "quant_from_model_file", lambda _name: None)
     return convert(pack) or pack.removesuffix(".q4iq") or "-"
+
+
+QUANT_TOKEN_RE = re.compile(
+    r"(?i)(?:^|[-_.])((?:ud[-_])?(?:iq\d(?:_[a-z0-9]+)?|q\d(?:_[a-z0-9]+)*|bf16|f16|f32|fp16|fp8))(?=$|[-_.])"
+)
+
+
+def quant_from_name(name):
+    """Best-effort quant label from a model filename."""
+    if not name:
+        return None
+    convert = getattr(runtime.profile(), "quant_from_model_file", lambda _name: None)
+    if label := convert(name):
+        return label
+    matches = list(QUANT_TOKEN_RE.finditer(name))
+    if not matches:
+        return None
+    return matches[-1][1].upper().replace("UD_", "UD-")
+
+
+def _arg_from_text(args, *names):
+    for index, arg in enumerate(args):
+        for name in names:
+            if arg == name and index + 1 < len(args):
+                return args[index + 1]
+            if arg.startswith(name + "="):
+                return arg.partition("=")[2]
+    return None
+
+
+def _basename(value):
+    if not value:
+        return None
+    return (str(value).rstrip("/").rsplit("/", 1)[-1] or None)
+
+
+def _io_read_bytes(process):
+    value = process.get("io_read_bytes")
+    if value is not None:
+        return value
+    reads = [process.get(key) for key in ("read_bytes", "rchar") if isinstance(process.get(key), (int, float))]
+    return max(reads) if reads else None
+
+
+def _command_from_text(text):
+    try:
+        args = shlex.split(text or "")
+    except ValueError:
+        return {}
+    info = {}
+    model = _arg_from_text(args, "--model")
+    ple = _arg_from_text(args, "--ple-gguf")
+    mode = _arg_from_text(args, "--mode")
+    out_dir = _arg_from_text(args, "--out-dir", "--outdir", "--output-dir")
+    if model:
+        info["model_name"] = _basename(model)
+    if ple:
+        info["ple_name"] = _basename(ple)
+    if mode:
+        info["mode"] = mode[:40]
+    if out_dir:
+        info["out_dir"] = _basename(out_dir)
+    if any(arg in ("--pp2", "--pp2-overlap") or arg.startswith("--pp2-") for arg in args):
+        info["layout"] = "pp2"
+    return info
 
 
 class LiveScanner:
@@ -271,6 +337,8 @@ class Monitor:
         self._cpu = None
         self._process_active_at = None
         self._resource_sample = None
+        self._proc_cpu_sample = None
+        self._io_sample = None
         self._quant = quant_from_script(events.script(meta))
 
     def _selection(self, now):
@@ -340,6 +408,92 @@ class Monitor:
             self._saved = events.timeline(meta)
             self._timeline_key = key
         return self._saved
+
+    def _process_cpu(self, procs, now):
+        sample = {(p["pid"], p.get("start_ticks")): p.get("cpu_ticks") for p in procs}
+        previous = self._proc_cpu_sample
+        self._proc_cpu_sample = (now, sample)
+        result = [dict(p) for p in procs]
+        if not previous or now <= previous[0]:
+            return result
+        then, prev = previous
+        hz = os.sysconf("SC_CLK_TCK")
+        interval = now - then
+        for p in result:
+            key = (p["pid"], p.get("start_ticks"))
+            old, new = prev.get(key), p.get("cpu_ticks")
+            if old is not None and new is not None and interval > 0:
+                p["cpu_pct"] = round(max(0, new - old) * 100 / hz / interval, 1)
+        return result
+
+    def _loading_progress(self, procs, now):
+        candidates = [
+            p for p in procs if p.get("load_total_bytes") and _io_read_bytes(p) is not None
+        ]
+        sample = {(p["pid"], p.get("start_ticks")): _io_read_bytes(p) or 0 for p in candidates}
+        previous = self._io_sample
+        self._io_sample = (now, sample)
+        if not candidates:
+            return None
+        total = sum(p["load_total_bytes"] for p in candidates)
+        done = sum(min(_io_read_bytes(p) or 0, p["load_total_bytes"]) for p in candidates)
+        active = any(
+            p.get("state") == "D" or (_io_read_bytes(p) or 0) < p["load_total_bytes"] for p in candidates
+        )
+        if not active or total <= 0:
+            return None
+        rate = None
+        if previous and now > previous[0]:
+            delta = sum(max(0, sample[key] - previous[1].get(key, sample[key])) for key in sample)
+            rate = delta / (now - previous[0])
+        return dict(
+            pid=candidates[0]["pid"],
+            name=candidates[0].get("name") or "-",
+            done_bytes=done,
+            total_bytes=total,
+            percent=round(min(100.0, done * 100 / total), 1),
+            rate_bps=rate,
+        )
+
+    def _progress_command(self, procs):
+        def rank(p):
+            flags = any(p.get(k) for k in ("model_name", "ple_name", "out_dir", "mode", "layout"))
+            engine = p.get("name") not in ("python3", "python", "bash", "sh")
+            return flags, engine, p.get("out_dir") is not None, -p["pid"]
+
+        candidates = [p for p in procs if p.get("name") not in ("bash", "sh")]
+        if not candidates:
+            return None
+        chosen = max(candidates, key=rank)
+        parsed = _command_from_text(chosen.get("cmdline"))
+
+        def pick(key):
+            return chosen.get(key) or parsed.get(key)
+
+        if not any(pick(key) for key in ("model_name", "ple_name", "out_dir", "mode", "layout")):
+            return None
+        model = pick("model_name")
+        quant = quant_from_name(model) or (self._quant if model and self._quant != "-" else None)
+        return dict(
+            name=chosen.get("name"),
+            model=model,
+            quant=quant,
+            ple=pick("ple_name"),
+            mode=pick("mode"),
+            layout=pick("layout"),
+            out_dir=pick("out_dir"),
+        )
+
+    def _progress_artifacts(self, procs, now):
+        for p in procs:
+            artifacts = p.get("artifacts")
+            if isinstance(artifacts, dict):
+                data = dict(artifacts)
+                data["age_s"] = age(now, data.pop("mtime", None))
+                if p.get("out_dir"):
+                    data["out_dir"] = p["out_dir"]
+                return data
+        return None
 
     def _resources(self, procs, now):
         host = probe.host_resources()
@@ -693,8 +847,9 @@ class Monitor:
             live = False
         tl = self._timeline(meta)
         plan, rows, active = tl["plan"], tl["rows"], tl["active"]
-        procs, scratch, scratch_time = probe.group(meta) if alive else ([], "", None)
-        process_age = self._process_activity(procs, steady)
+        raw_procs, scratch, scratch_time = probe.group(meta) if alive else ([], "", None)
+        process_age = self._process_activity(raw_procs, steady)
+        procs = self._process_cpu(raw_procs, steady)
         resources = self._resources(procs, steady) if live else {}
         preflight = bool(alive and not active and not any(row["start"] is not None for row in rows.values()))
         last = active or next(reversed(rows), None)
@@ -794,6 +949,11 @@ class Monitor:
             stage_counters=stage_counts,
             resources=resources,
             matrix=matrix_info,
+            progress=dict(
+                loading=self._loading_progress(procs, steady),
+                command=self._progress_command(procs),
+                artifacts=self._progress_artifacts(procs, now),
+            ),
             errors=errors,
             tail_rows=tail_rows,
             live_best={mode: {k: list(v) for k, v in vals.items()} for mode, vals in self._live_best.items()},

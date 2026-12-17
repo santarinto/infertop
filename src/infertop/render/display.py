@@ -54,16 +54,20 @@ from infertop.render.common import clock as clock
 from infertop.render.common import ellipsize as ellipsize
 from infertop.render.common import item_text as item_text
 from infertop.render.common import segment_width as segment_width
+from infertop.render.common import unicode_terminal as unicode_terminal
 from infertop.render.common import val as val
 from infertop.render.common import wrap_item as wrap_item
 from infertop.render.common import wrapped as wrapped
+from infertop.render.dashboard import clip_item as clip_item
 from infertop.render.dashboard import compact_age as compact_age
 from infertop.render.dashboard import current_metrics as current_metrics
 from infertop.render.dashboard import dynamics_lines as dynamics_lines
+from infertop.render.dashboard import gpu_processes_lines as gpu_processes_lines
 from infertop.render.dashboard import header as header
 from infertop.render.dashboard import idle_text as idle_text
 from infertop.render.dashboard import live_panel as live_panel
 from infertop.render.dashboard import local_clock_text as local_clock_text
+from infertop.render.dashboard import log_tail_lines as log_tail_lines
 from infertop.render.dashboard import matrix_plan_cells as matrix_plan_cells
 from infertop.render.dashboard import metric_fields as metric_fields
 from infertop.render.dashboard import metrics as metrics
@@ -71,7 +75,9 @@ from infertop.render.dashboard import panels as panels
 from infertop.render.dashboard import plain as plain
 from infertop.render.dashboard import process_label as process_label
 from infertop.render.dashboard import progress as progress
+from infertop.render.dashboard import progress_lines as progress_lines
 from infertop.render.dashboard import run_banner as run_banner
+from infertop.render.dashboard import stages_lines as stages_lines
 from infertop.render.dashboard import summary as summary
 from infertop.render.dashboard import tail_table_lines as tail_table_lines
 from infertop.render.history import EXTRAS as EXTRAS
@@ -617,9 +623,186 @@ def frame(
             else:
                 draw_stacked_bottom(bottom_y, height - 1 - bottom_y)
 
-        if wide_layout(height, width) and page in (0, 1):
-            dashboard_head = head if page == 0 else [head[0]]
-            draw_wide_dashboard(page, dashboard_head)
+        def put_segments(y, x, segs, max_w):
+            cx, end = x, x + max_w
+            for txt, color in segs:
+                if cx >= end:
+                    break
+                part = txt[: end - cx]
+                if part:
+                    put(y, cx, part, color)
+                    cx += len(part)
+                if len(part) < len(txt):
+                    break
+
+        def box_chars():
+            if unicode_terminal():
+                return dict(h="─", v="│", tl="┌", tr="┐", bl="└", br="┘", tt="┬", bt="┴", lt="├", rt="┤", cross="┼")
+            return dict(h="-", v="|", tl="+", tr="+", bl="+", br="+", tt="+", bt="+", lt="+", rt="+", cross="+")
+
+        def draw_overview_wide(s, tail, dashboard_head):
+            for i, row in enumerate(dashboard_head):
+                put(i, 0, *row)
+            top = len(dashboard_head)
+            grid_h = (height - 1) - top
+            if grid_h < 5:
+                draw_overview_stacked(s, tail, dashboard_head)
+                return
+            mid = width // 2
+            left_w = mid - 1
+            right_w = width - mid - 2
+            if left_w < 8 or right_w < 8:
+                draw_overview_stacked(s, tail, dashboard_head)
+                return
+            stages_rows = [clip_item(item, left_w) for item in stages_lines(s, left_w)]
+            if not stages_rows:
+                stages_rows = [clip_item("No stage plan yet", left_w)]
+            log_rows = [clip_item(item, left_w) for item in log_tail_lines(s, tail, left_w)]
+            gpu_rows = [clip_item(item, right_w) for item in gpu_processes_lines(s, right_w)]
+            prog_rows = [row for item in progress_lines(s, right_w) for row in wrap_item(item, right_w)]
+            inner_h = grid_h - 3
+            cap = max(5, inner_h * 2 // 5)
+            max_top = max(1, min(inner_h - 3, cap))
+            left_top = min(len(stages_rows), max_top)
+            if len(stages_rows) > left_top:
+                more = len(stages_rows) - left_top + 1
+                stages_rows = stages_rows[: max(0, left_top - 1)] + [clip_item(f"+{more} more stages", left_w)]
+                left_top = len(stages_rows)
+            right_top = min(len(gpu_rows), max_top)
+            if len(gpu_rows) > right_top:
+                more = len(gpu_rows) - right_top + 1
+                gpu_rows = gpu_rows[: max(0, right_top - 1)] + [clip_item(f"+{more} more", right_w)]
+                right_top = len(gpu_rows)
+            left_bottom = grid_h - 3 - left_top
+            if len(log_rows) > left_bottom:
+                first_text = "".join(text for text, _color in log_rows[0])
+                if left_bottom > 1 and first_text.startswith("PROMPT"):
+                    log_rows = [log_rows[0]] + log_rows[-(left_bottom - 1) :]
+                else:
+                    log_rows = log_rows[-left_bottom:]
+            box = box_chars()
+            log_name = s.get("liveness", {}).get("log")
+            log_title = " LOG TAIL "
+            if log_name:
+                candidate = f" LOG TAIL · {log_name} "
+                if len(candidate) <= mid - 2:
+                    log_title = candidate
+            for r in range(grid_h):
+                y = top + r
+                if r == 0:
+                    left_kind = right_kind = "top"
+                elif r == grid_h - 1:
+                    left_kind = right_kind = "bottom"
+                else:
+                    left_kind = (
+                        "split"
+                        if r == left_top + 1
+                        else "content"
+                        if 1 <= r <= left_top
+                        else "content2"
+                    )
+                    right_kind = (
+                        "split"
+                        if r == right_top + 1
+                        else "content"
+                        if 1 <= r <= right_top
+                        else "content2"
+                    )
+                left_edge = (
+                    box["tl"]
+                    if left_kind == "top"
+                    else box["bl"]
+                    if left_kind == "bottom"
+                    else box["lt"]
+                    if left_kind == "split"
+                    else box["v"]
+                )
+                right_edge = (
+                    box["tr"]
+                    if right_kind == "top"
+                    else box["br"]
+                    if right_kind == "bottom"
+                    else box["rt"]
+                    if right_kind == "split"
+                    else box["v"]
+                )
+                if r == 0:
+                    central = box["tt"]
+                elif r == grid_h - 1:
+                    central = box["bt"]
+                else:
+                    left_h = left_kind == "split"
+                    right_h = right_kind == "split"
+                    central = (
+                        box["cross"]
+                        if left_h and right_h
+                        else box["rt"]
+                        if left_h
+                        else box["lt"]
+                        if right_h
+                        else box["v"]
+                    )
+                put(y, 0, left_edge, TITLE)
+                put(y, mid, central, TITLE)
+                put(y, width - 1, right_edge, TITLE)
+                if r in (0, grid_h - 1) or left_kind == "split":
+                    put(y, 1, box["h"] * left_w, DIM)
+                if r in (0, grid_h - 1) or right_kind == "split":
+                    put(y, mid + 1, box["h"] * right_w, DIM)
+                if r == 0:
+                    put(y, 2, " STAGES ", TITLE)
+                    put(y, min(width - 4, mid + 2), " GPU & PROCESSES ", TITLE)
+                if left_kind == "split":
+                    put(y, 2, ellipsize(log_title, max(1, mid - 3)), TITLE)
+                if right_kind == "split":
+                    put(y, mid + 2, " PROGRESS ", TITLE)
+                if left_kind == "content":
+                    put_segments(y, 1, stages_rows[r - 1], left_w)
+                elif left_kind == "content2":
+                    idx = r - (left_top + 2)
+                    if idx < len(log_rows):
+                        put_segments(y, 1, log_rows[idx], left_w)
+                if right_kind == "content":
+                    put_segments(y, mid + 1, gpu_rows[r - 1], right_w)
+                elif right_kind == "content2":
+                    idx = r - (right_top + 2)
+                    if idx < len(prog_rows):
+                        put_segments(y, mid + 1, prog_rows[idx], right_w)
+
+        def draw_overview_stacked(s, tail, dashboard_head):
+            nonlocal limit, scroll
+            y = 0
+            for row in dashboard_head:
+                if y >= height - 1:
+                    break
+                put(y, 0, *row)
+                y += 1
+            body: list[Any] = []
+
+            def add_section(title, items, wrap=True):
+                body.append([(f" {title} ", TITLE)])
+                for item in items:
+                    if wrap:
+                        body.extend(wrap_item(item, width))
+                    else:
+                        body.append(clip_item(item, width))
+
+            add_section("STAGES", stages_lines(s, width), wrap=False)
+            add_section("GPU & PROCESSES", gpu_processes_lines(s, width), wrap=False)
+            log_name = s.get("liveness", {}).get("log")
+            add_section("LOG TAIL" + (f" · {log_name}" if log_name else ""), log_tail_lines(s, tail, width), wrap=False)
+            add_section("PROGRESS", progress_lines(s, width), wrap=True)
+            available = max(0, height - 1 - y)
+            limit = max(0, len(body) - available)
+            start = min(max(0, scroll), limit)
+            for i, row in enumerate(body[start : start + available], y):
+                draw_row(i, 0, row, width)
+
+        if wide_layout(height, width) and page == 0:
+            draw_overview_wide(s, tail, head)
+            limit = 0
+        elif wide_layout(height, width) and page == 1:
+            draw_wide_dashboard(page, [head[0]])
         elif wide_layout(height, width) and page == 2:
             put(0, 0, *head[0])
             if width >= 210:
@@ -627,6 +810,10 @@ def frame(
             else:
                 draw_stacked_bottom(1, height - 3)
         else:
+            if page == 0:
+                draw_overview_stacked(s, tail, head)
+                scroll = min(scroll, limit)
+                return rows, scroll
             if page == 0 or width < 60 or height < 12:
                 put(0, 0, *head[1])
             else:

@@ -340,7 +340,7 @@ class Tests(unittest.TestCase):
             self.assertEqual(active["liveness"]["process_activity_age_s"], 0)
             self.assertEqual(active["liveness"]["log_mtime"], preflight["liveness"]["log_mtime"])
             header = " ".join(text for text, _ in display.header(active, 140))
-            self.assertIn("RUNNING   proc activity 0s ago", header)
+            self.assertIn("STATUS: RUNNING   active 0s ago", header)
             self.assertIn("Now   preflight  sha256sum qwen4_iq.q4iq, 0:22", header)
             sample_clock[0] += 2
             self.assertEqual(mon.snapshot()["liveness"]["process_activity_age_s"], 2)
@@ -505,7 +505,7 @@ class Tests(unittest.TestCase):
                     self.assertIn("tokens 132", screen)
                     self.assertIn("ETA 00:35:32", screen)
                     if w >= 146:
-                        for label in ("GPU1", "synccheck", "compute-sanitiz", "TAIL", "LIVE"):
+                        for label in ("GPU1", "compute-sanitiz", "LOG TAIL", "PROGRESS"):
                             self.assertIn(label, screen)
 
     def test_finished_fail_word_and_summary(self):
@@ -544,7 +544,7 @@ class Tests(unittest.TestCase):
         s["gpu"] = [dict(index=0, util_pct=100, sm_mhz=1620, temp_c=67, used_mib=16079, total_mib=23040)]
         info = display.panels(s)[2][1]
         lines = [display.item_text(i) for i in info if isinstance(i, tuple)]
-        self.assertIn("GPU0  100%  1620 MHz   67°C  16079 / 23040 MiB", lines)
+        self.assertIn("GPU0 [██████████] 100% · 15.7/22.5 GiB · 1620 MHz · 67°C", lines)
 
     def test_tail_table_and_live_panel(self):
         s = self.snap()
@@ -622,8 +622,8 @@ class Tests(unittest.TestCase):
         s["substep"]["next"] = [f"step{i}" for i in range(30)]
         s["upcoming"] = [dict(i=99, name="later", estimate_s=60, basis="history", steps=[f"s{i}" for i in range(20)])]
         rows, _ = display.frame(s, [], 0, 0, 42, 146)
-        text = " ".join(t for row in rows for _, t, _ in row)
-        self.assertIn("more on page 2", text)
+        text = render_frame(rows, 146)
+        self.assertIn("more stages", text)
 
     def test_paint_survives_encoding_and_curses_errors(self):
         class FakeWin:
@@ -767,11 +767,11 @@ class Tests(unittest.TestCase):
         s["stage_counters"] = dict(prompts=22, tokens=666, errors=0, mismatches=0)
         lines = [display.item_text(row) if not isinstance(row, tuple) else row[0] for row in display.header(s, 140)]
         now = next(ln for ln in lines if ln.startswith("Now"))
-        log = next(ln for ln in lines if ln.startswith("Log"))
-        self.assertEqual(now.index("tokens"), log.index("tokens"))
+        self.assertIn("tokens 297", now)
         joined = "\n".join(lines)
-        self.assertIn("ETA based on:", joined)
-        self.assertIn("last output", joined)
+        self.assertNotIn("proc activity", joined)
+        progress = "\n".join(display.item_text(row) for row in display.progress_lines(s, 140))
+        self.assertIn("tokens 666", progress)
 
     def test_live_panel_memcheck_note(self):
         s = self.snap()
@@ -788,8 +788,9 @@ class Tests(unittest.TestCase):
             dict(prompt=i, in_tok=2048, mode="hybrid", out_tok=33, decode_tps=100.0 + i, accept=4.0) for i in range(30)
         ]
         rows, _ = display.frame(s, [], 0, 0, 42, 146)
-        joined = ["".join(t for _, t, _ in row) for row in rows]
-        self.assertTrue(any("PROMPT | IN tok" in ln and "TAIL" in ln and "----" in ln for ln in joined))
+        joined = render_frame(rows, 146)
+        self.assertIn("LOG TAIL", joined)
+        self.assertIn("PROMPT | IN tok", joined)
 
     def test_header_step_basis_without_samples(self):
         # Regression: substep snapshots carry no "samples" key; a truthy
@@ -970,7 +971,10 @@ class Tests(unittest.TestCase):
         self.assertTrue(any("finish ~" in text and "finish ~-" not in text for text, _ in lines))
         self.assertTrue(
             any(
-                text.startswith("STEP") and "no estimate" in text and "00:49:00" in text and color == display.ACCENT
+                text.startswith("STEP")
+                and "elapsed 00:49:00" in text
+                and "ETA —" in text
+                and color == display.ACCENT
                 for text, color in lines
             )
         )
@@ -1075,9 +1079,13 @@ class Tests(unittest.TestCase):
             clock[0] += 2
             s = mon.snapshot()
         frame, _ = display.frame(s, [], 0, 0, 55, 200)
-        screen = "\n".join("".join(t for _, t, _ in row) for row in frame)
-        self.assertIn("active  build-engine", screen)
-        for removed in ("CPU host", "RAM ", "PGID 75.0%", "PGID disk", "power 21 W", "temp 48°C"):
+        screen = render_frame(frame, 200)
+        self.assertIn("Building CUDA sm_75 engine", screen)
+        self.assertIn("PGID 42 (alive, 2 procs)", screen)
+        self.assertIn("48°C", screen)
+        self.assertIn("21 W", screen)
+        self.assertIn("ptxas", screen)
+        for removed in ("CPU host", "RAM ", "PGID 75.0%", "PGID disk"):
             self.assertNotIn(removed, screen)
         self.assertNotIn("▁", screen)
         self.assertNotIn("▄", screen)
@@ -1106,29 +1114,28 @@ class Tests(unittest.TestCase):
             for item in info
         ]
         text = "\n".join(lines)
-        self.assertIn("Process group 123", text)
-        self.assertIn("leader", text)
-        self.assertIn("alive", text)
-        self.assertIn("1 proc", text)
+        self.assertIn("PGID 123 (alive, 1 proc)", text)
         self.assertIn("last checkpoint 1m05s ago", text)
-        self.assertIn("16m37s", text)
-        log_item = next(item for item in info if isinstance(item, list) and any(t == "log idle " for t, _ in item))
-        age_segment = next((t, color) for t, color in log_item if t == "16m37s")
+        self.assertIn("no log output 16m37s ago", text)
+        log_item = next(
+            item for item in info if isinstance(item, list) and any(t == "no log output " for t, _ in item)
+        )
+        age_segment = next((t, color) for t, color in log_item if "16m37s" in t)
         self.assertEqual(age_segment[1], display.BAD)
         lv["log_age_s"] = 400
         log_item = next(
             item
             for item in display.panels(s)[2][1]
-            if isinstance(item, list) and any(t == "log idle " for t, _ in item)
+            if isinstance(item, list) and any(t == "no log output " for t, _ in item)
         )
-        self.assertEqual(next(color for _, color in log_item if _ == "6m40s"), display.WARN)
+        self.assertEqual(next(color for text, color in log_item if "6m40s" in text), display.WARN)
         lv["log_age_s"] = 120
         log_item = next(
             item
             for item in display.panels(s)[2][1]
-            if isinstance(item, list) and any(t == "log idle " for t, _ in item)
+            if isinstance(item, list) and any(t == "no log output " for t, _ in item)
         )
-        self.assertEqual(next(color for _, color in log_item if _ == "2m00s"), display.NORMAL)
+        self.assertEqual(next(color for text, color in log_item if "2m00s" in text), display.NORMAL)
         lv["leader"] = False
         first = display.panels(s)[2][1][0]
         self.assertTrue(any(color == display.BAD and "lost" in text for text, color in first))
@@ -1144,9 +1151,9 @@ class Tests(unittest.TestCase):
             item = next(
                 entry
                 for entry in display.panels(s)[2][1]
-                if isinstance(entry, list) and any(text == "log idle " for text, _ in entry)
+                if isinstance(entry, list) and any(text == "no log output " for text, _ in entry)
             )
-            return next(color for text, color in item if text == display.compact_age(age))
+            return next(color for text, color in item if text.startswith(display.compact_age(age)))
 
         self.assertEqual(log_color(2500), display.NORMAL)
         self.assertEqual(log_color(3500), display.WARN)
@@ -1378,16 +1385,24 @@ class Tests(unittest.TestCase):
         s = self.snap()
         s["state"] = "running"
         s["planned_s"] = None
+        s["stage"].update(estimate_s=None, eta_s=None, basis=None)
+        s["substep"].update(estimate_s=None, eta_s=None, basis=None)
         s["eta_s"] = None
         s["percent"] = None
-        unknown = display.header(s, 200)[0][0]
-        self.assertIn("finish ~--:--:--", unknown)
+        lines = display.header(s, 200)
+        unknown = lines[0][0]
+        self.assertIn("RUN: ", unknown)
+        self.assertIn("STATUS: RUNNING", unknown)
+        self.assertIn("ETA: —", unknown)
+        self.assertNotIn("finish ~--:--:--", unknown)
+        self.assertEqual(len(lines), 6)
+        self.assertNotIn("ETA based on:", "\n".join(text for text, _ in lines))
+        self.assertNotIn("no estimate", "\n".join(text for text, _ in lines))
         s["eta_s"] = 3600
-        known = display.header(s, 200)[0][0]
-        self.assertNotIn("--:--", known)
-        self.assertEqual(unknown.index("finish ~") + len("finish ~"), known.index("finish ~") + len("finish ~"))
-        self.assertEqual(len(unknown[unknown.index("finish ~") : unknown.index("finish ~") + 24]), 24)
-        self.assertEqual(len(known[known.index("finish ~") : known.index("finish ~") + 24]), 24)
+        known = display.header(s, 200)
+        self.assertEqual(len(known), 6)
+        self.assertIn("finish ~", known[0][0])
+        self.assertNotIn("--:--", known[0][0])
 
     def test_progress_overrun_full_bar(self):
         item = dict(percent=None, eta_s=None, elapsed_s=160, estimate_s=100)
@@ -1432,10 +1447,10 @@ class Tests(unittest.TestCase):
         s["upcoming"] = [dict(i=21, name="later", estimate_s=60, basis="history", steps=[f"x{j}" for j in range(10)])]
         for h, w in ((42, 146), (50, 200)):
             rows, _ = display.frame(s, [], 0, 0, h, w)
-            text = "\n".join("".join(t for _, t, _ in row) for row in rows)
-            self.assertIn("DYNAMICS", text)
+            text = render_frame(rows, w)
+            self.assertIn("PROGRESS", text)
             self.assertIn("GPU0", text)
-            self.assertIn("RAW LOG", text)
+            self.assertIn("LOG TAIL", text)
             self.assertIn("racecheck: passed", text)
 
     def _matrix_snapshot(self, root_name="matrix_root", truncate_engine=False):
@@ -1461,15 +1476,17 @@ class Tests(unittest.TestCase):
         s = self._matrix_snapshot()
         self.assertEqual(display.item_text(display.panels(s)[0][0]), "FINISHED  4 stages + 26/96 cells")
         plain = display.plain(s, [], 200)
-        self.assertIn("FINISHED  4 stages + 26/96 cells", plain)
+        self.assertIn("RUN: q4sm65-eval-matrix", plain)
+        self.assertIn("STATUS: RUNNING", plain)
+        self.assertIn("STAGES", plain)
+        self.assertIn("4 stages done", plain)
         self.assertIn("speed 16 = control+panel × 4 PLE × 2 modes", plain)
         self.assertEqual(s["stage"]["basis"], "matrix-pack")
         self.assertIsNotNone(s["stage"]["percent"])
         self.assertIsNotNone(s["stage"]["eta_s"])
         self.assertIsNotNone(s["substep"]["percent"])
         self.assertIn("cyber-q4km  prefill 1080.2  decode 90.5", plain)
-        self.assertIn("ARC/KLD no estimate", plain)
-        self.assertIn("then: ARC ×6 · KLD ×7 — no estimate", plain)
+        self.assertIn("then: ARC ×6 · KLD ×7", plain)
         for missing in (
             "31/?",
             "ETA --:--:--",
@@ -1480,13 +1497,16 @@ class Tests(unittest.TestCase):
             "CPU host —",
             "PGID —",
             "R/W —/—",
+            "no estimate",
         ):
             self.assertNotIn(missing, plain)
         rows, _ = display.frame(s, s["raw_tail"], 0, 0, 55, 200)
         wide = render_frame(rows, 200)
-        self.assertIn("FINISHED  4 stages + 26/96 cells", wide)
+        self.assertIn("GPU & PROCESSES", wide)
+        self.assertIn("LOG TAIL", wide)
+        self.assertIn("PROGRESS", wide)
         self.assertIn("matrix pack", wide)
-        self.assertIn("RAW LOG", wide)
+        self.assertIn("GPU_PRE 1620 MHz", wide)
         self.assertIn("checkpoint", wide)
         for channel in ("heartbeat", "stdout", "events"):
             self.assertNotIn(channel, wide)
@@ -1517,12 +1537,20 @@ class Tests(unittest.TestCase):
         rows, _ = display.frame(s, s.get("raw_tail"), 0, 0, 85, 223)
         text = render_frame(rows, 223)
         self.assertEqual(text.count("[1] OVERVIEW"), 1)
-        heading = next(line for line in text.splitlines() if "FINISHED" in line)
-        for label in ("NEXT", "LIVENESS / GPU", "LIVE"):
-            self.assertIn(label, heading)
-        self.assertTrue(any("TAIL" in line and "DYNAMICS" in line for line in text.splitlines()))
+        heading = next(line for line in text.splitlines() if "STAGES" in line and "GPU & PROCESSES" in line)
+        self.assertIn("LOG TAIL", text)
+        self.assertIn("PROGRESS", text)
+        self.assertNotIn("FINISHED", text)
+        self.assertNotIn("NEXT", text)
+        self.assertNotIn("LIVENESS / GPU", text)
+        self.assertNotIn("DYNAMICS", text)
         self.assertIn("GPU_PRE 1620 MHz", text)
-        self.assertIn("PLAN CELLS 26/144", text)
+        self.assertIn("Plan cells  26/144", text)
+        self.assertIn("PGID 3147505 (alive,", text)
+        self.assertIn("active ", text)
+        self.assertNotIn("proc activity", text)
+        self.assertNotIn("checkpoints", text)
+        self.assertGreaterEqual(text.count("│"), 70)
         self.assertGreaterEqual(len([line for line in text.splitlines() if line]), 70)
         for bad_start in ("INISHED", "IVENESS", "PU0", "GID", "ak 1/6"):
             self.assertFalse(any(line.startswith(bad_start) for line in text.splitlines()))
@@ -1652,6 +1680,216 @@ class Tests(unittest.TestCase):
             probe._GROUP_CACHE.clear()
         self.assertIs(first, second)
         self.assertIsNot(third, first)
+
+    def test_overview_header_fields_and_aligned_bars(self):
+        s = self._matrix_snapshot("header_root")
+        with utc_timezone():
+            lines = display.header(s, 223)
+        self.assertEqual(len(lines), 6)
+        text = "\n".join(item for item, _ in lines)
+        self.assertIn("RUN: q4sm65-eval-matrix", text)
+        self.assertIn("STATUS: RUNNING", text)
+        self.assertIn("active ", text)
+        self.assertIn(" ago", text)
+        self.assertIn("[UTC+0] UTC 00:20:00", text)
+        self.assertIn("ETA: 11:57:55", text)
+        self.assertNotIn("proc activity", text)
+        self.assertNotIn("checkpoints", text)
+        self.assertNotIn("no estimate", text)
+        self.assertIn("elapsed 01:02:05", text)
+        self.assertIn("elapsed 00:02:20", text)
+        run_line = next(item for item, _ in lines if item.startswith("RUN"))
+        stage_line = next(item for item, _ in lines if item.startswith("STAGE"))
+        self.assertEqual(run_line.index("["), stage_line.index("["))
+        self.assertEqual(run_line.index("elapsed"), stage_line.index("elapsed"))
+
+    def test_overview_no_plan_compacts_stages(self):
+        s = self.snap()
+        s["stage"] = dict(s["stage"], name="preflight", i=0, n=None)
+        s["substep"] = dict(s["substep"], name=None, i=None, n=None)
+        s["completed"] = []
+        s["upcoming"] = []
+        s["stage_steps"] = []
+        s["matrix"] = None
+        rows, _ = display.frame(s, [], 0, 0, 42, 146)
+        text = render_frame(rows, 146)
+        self.assertIn("No stage plan yet", text)
+        lines = text.splitlines()
+        top = next(i for i, line in enumerate(lines) if "STAGES" in line and "GPU & PROCESSES" in line)
+        split = next(i for i, line in enumerate(lines) if "LOG TAIL" in line)
+        self.assertLessEqual(split - top, 4)
+
+    def test_overview_gpu_bars_and_process_columns(self):
+        s = self.snap()
+        s["gpu"] = [
+            dict(index=0, util_pct=46, used_mib=11571, total_mib=23040, sm_mhz=1620, temp_c=64, power_w=63.0)
+        ]
+        s["liveness"].update(
+            pgid=10,
+            leader=True,
+            processes=[
+                dict(pid=10, name="engine_pp2_df", state="D", elapsed_s=12, cpu_pct=42.5, rss_kib=512 * 1024)
+            ],
+            checkpoint_age_s=7,
+            log_age_s=3,
+        )
+        rows, _ = display.frame(s, [], 0, 0, 45, 180)
+        text = render_frame(rows, 180)
+        self.assertIn("PGID 10 (alive, 1 proc)", text)
+        self.assertIn("last checkpoint 7s ago", text)
+        self.assertIn("no log output 3s ago", text)
+        self.assertIn("GPU0 [█████░░░░░] 46% · 11.3/22.5 GiB · 1620 MHz · 64°C · 63 W", text)
+        self.assertIn("PROCESS", text)
+        self.assertIn("%CPU", text)
+        self.assertIn("RSS", text)
+        self.assertIn("engine_pp2_df", text)
+        self.assertIn("42.5%", text)
+        self.assertIn("512.0M", text)
+        self.assertNotIn("other", text)
+
+    def test_overview_log_tail_localizes_utc_prefix(self):
+        s = self.snap()
+        with utc_timezone():
+            rows, _ = display.frame(s, ["2026-12-17T20:12:52Z\tready"], 0, 0, 42, 146)
+            text = render_frame(rows, 146)
+        self.assertIn("2026-12-17 20:12:52", text)
+        self.assertNotIn("2026-12-17T20:12:52Z", text)
+
+    def test_process_args_and_out_dir_progress(self):
+        model = self.home / "models/qwen4_q8_0.q4iq"
+        ple = self.home / "models/engram.gguf"
+        out = self.home / "result-cell"
+        model.parent.mkdir(parents=True)
+        out.mkdir()
+        model.write_bytes(b"x" * 1000)
+        ple.write_bytes(b"y" * 2000)
+        (out / "progress.jsonl").write_text(
+            "\n".join(json.dumps({"step": i, "tokens": 100}) for i in range(1, 5)) + "\n"
+        )
+        info = probe.process_args(
+            os.getpid(),
+            [
+                "engine_pp2_df",
+                "--pp2",
+                "--model",
+                str(model),
+                "--ple-gguf",
+                str(ple),
+                "--mode",
+                "dflash2",
+                "--out-dir",
+                str(out),
+            ],
+        )
+        self.assertEqual(info["model_name"], "qwen4_q8_0.q4iq")
+        self.assertEqual(info["ple_name"], "engram.gguf")
+        self.assertEqual((info["mode"], info["layout"], info["out_dir"]), ("dflash2", "pp2", "result-cell"))
+        self.assertEqual(info["load_total_bytes"], 3000)
+        self.assertEqual(info["artifacts"]["records"], 4)
+        self.assertEqual(info["artifacts"]["tokens"], 400)
+        self.assertEqual(info["artifacts"]["step"], 4)
+        self.assertEqual(info["artifacts"]["latest"], "progress.jsonl")
+
+    def test_group_member_uses_real_process_name_and_metrics(self):
+        model = self.home / "qwen4_q8_0.q4iq"
+        ple = self.home / "engram.gguf"
+        out = self.home / "result-cell"
+        out.mkdir()
+        model.write_bytes(b"x" * 1000)
+        ple.write_bytes(b"y" * 2000)
+        (out / "progress.jsonl").write_text(json.dumps({"step": 1, "tokens": 50}) + "\n")
+        fake = self.home / "fake-proc"
+        entry = fake / "77"
+        entry.mkdir(parents=True)
+        rest = ["0"] * 20
+        rest[0], rest[1], rest[2], rest[3], rest[19] = "D", "1", "42", "42", "12345"
+        (entry / "stat").write_text(f"77 (engine_pp2_df) {' '.join(rest)}\n")
+        (entry / "cmdline").write_bytes(
+            b"engine_pp2_df\0--pp2\0--mode\0dflash2\0--model\0"
+            + str(model).encode()
+            + b"\0--ple-gguf\0"
+            + str(ple).encode()
+            + b"\0--out-dir\0"
+            + str(out).encode()
+            + b"\0"
+        )
+        (entry / "io").write_text("read_bytes: 100\nrchar: 200\nwrite_bytes: 0\n")
+        (entry / "statm").write_text("100 50 0 0 0 0 0\n")
+        with (
+            patch.object(probe, "PROC", fake),
+            patch.object(probe.os, "getpgid", return_value=42),
+        ):
+            process, output, modified = probe._group_member(entry, 42, 100, 1000)
+        self.assertEqual(process["name"], "engine_pp2_df")
+        self.assertEqual(process["rss_kib"], 50 * os.sysconf("SC_PAGE_SIZE") // 1024)
+        self.assertEqual(process["io_read_bytes"], 200)
+        self.assertEqual((process["model_name"], process["mode"], process["out_dir"]), (
+            "qwen4_q8_0.q4iq",
+            "dflash2",
+            "result-cell",
+        ))
+        self.assertEqual(process["load_total_bytes"], 3000)
+        self.assertEqual(process["artifacts"]["tokens"], 50)
+        self.assertEqual((output, modified), ("", None))
+
+    def test_monitor_loading_rate_and_progress_snapshot(self):
+        mon = Monitor(self.root, "trial", False)
+        now = events.timestamp("2026-01-02T00:00:10Z")
+        base = dict(
+            pid=9,
+            name="engine_pp2_df",
+            state="D",
+            elapsed_s=10,
+            start_ticks=1,
+            cpu_ticks=100,
+            load_total_bytes=3_840_000_000,
+            model_name="qwen4_q8_0.q4iq",
+            ple_name="engram.gguf",
+            mode="dflash2",
+            layout="pp2",
+            out_dir="result-cell",
+            artifacts=dict(
+                files=1,
+                records=4,
+                tokens=400,
+                step=4,
+                latest="progress.jsonl",
+                mtime=events.timestamp("2026-01-02T00:00:08Z"),
+            ),
+        )
+        samples = [dict(base, io_read_bytes=1_000_000_000), dict(base, io_read_bytes=1_370_000_000)]
+        calls = {"n": 0}
+
+        def group_side(_meta):
+            sample = samples[min(calls["n"], 1)]
+            calls["n"] += 1
+            return [sample], "", None
+
+        with (
+            patch("infertop.sources.host.leader", return_value=True),
+            patch("infertop.sources.host.group", side_effect=group_side),
+            patch("infertop.services.monitor.time.monotonic", side_effect=[100.0, 102.0]),
+            patch("infertop.services.monitor.time.time", return_value=now),
+        ):
+            mon.snapshot()
+            snap = mon.snapshot()
+        loading = snap["progress"]["loading"]
+        self.assertEqual(loading["done_bytes"], 1_370_000_000)
+        self.assertEqual(loading["percent"], 35.7)
+        self.assertEqual(round(loading["rate_bps"] / 1e6), 185)
+        self.assertEqual(snap["progress"]["command"]["quant"], "Q8_0")
+        self.assertEqual(snap["progress"]["command"]["out_dir"], "result-cell")
+        self.assertEqual(snap["progress"]["artifacts"]["age_s"], 2)
+        rows, _ = display.frame(snap, [], 0, 0, 45, 180)
+        text = render_frame(rows, 180)
+        self.assertIn("Loading: 1.3 GiB / 3.6 GiB (35.7%) · 185 MB/s", text)
+        self.assertIn("Command: engine_pp2_df", text)
+        self.assertIn("quant Q8_0", text)
+        self.assertIn("mode dflash2", text)
+        self.assertIn("out-dir result-cell", text)
+        self.assertIn("Artifacts:", text)
+        self.assertIn("step 4", text)
+        self.assertNotIn("--model", text)
 
     def test_plain_cli_without_runs_shows_idle(self):
         empty = self.home / "empty-home"

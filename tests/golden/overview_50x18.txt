@@ -1,18 +1,18 @@
- INFERTOP   RUNNING   proc activity 140s ago
-RUN 8.0%  ETA 11:57:55
-STAGE 31 speed-control-cyber-q4km-f16-nospec
-STEP 1/1 speed-control-cyber-q4km-f16-nospec
-00:02:20
-Speed test · pack cyber-q4km · PLE f16 · no
-speculation · control 2048×32 · prompt 1/1 ·
-repeat 3/3
-LIVENESS / GPU
-Process group 3147505 · leader ✓ alive · 2 procs
-last checkpoint 5s ago
-log idle 5s
-GPU0    0%  1275 MHz   53°C   2867 / 23040 MiB
-    PID  S  PROCESS               ELAPSED
-3147505  S  python3              01:02:05
-3177875  D  qwen4_fast_iq_s      00:02:20
-FINISHED  4 stages + 26/96 cells
+[1] OVERVIEW
+ RUN: q4sm65-eval-matrix   STATUS: RUNNING   acti…
+RUN time  plan ~13:00:00
+[#........]   8.0%  elapsed 01:02:05  ETA 11:57:55
+STAGE 31  speed-control-cyber-q4km-f16-nospec
+[######...]  76.1%  elapsed 00:02:20  ETA 00:00:44
+STEP 1/1  speed-control-cyber-q4km-f16-nospec
+[######...]  76.1%  elapsed 00:02:20  ETA 00:00:44
+Now   Speed test · pack cyber-q4km · PLE f16 · no…
+ETA based on: run = manifest 13:00:00 − elapsed +…
+ STAGES
+4 stages done · 26/144 cells
+1   ok  gsm-convert     00:00:00
+2   ok  freeze-datasets 00:00:00
+3   ok  cpu-tests       00:00:04
+4   ok  build-engine    00:03:14
+>    31 run   speed-control-cyber-q4km-f16-nospec…
  1  2  3  4  5  6  q quit   50x18

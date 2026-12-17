@@ -718,7 +718,7 @@ def paint(win, colors, rows, previous):
 
 def collect(source, updates, stop):
     """Only this thread performs I/O. Curses always runs on the main thread."""
-    try:
+    with contextlib.suppress(Exception):
         for sample in source(stop):
             if stop.is_set():
                 return
@@ -726,8 +726,6 @@ def collect(source, updates, stop):
                 with contextlib.suppress(queue.Empty):
                     updates.get_nowait()
             updates.put_nowait(sample)
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
     if not stop.is_set():
         updates.put(None)
 

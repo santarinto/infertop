@@ -4,7 +4,6 @@ import json
 import logging
 import math
 import re
-import sqlite3
 from collections import defaultdict
 from pathlib import Path
 from statistics import median
@@ -1712,7 +1711,7 @@ def snapshot(
         from infertop.services import q4opt as q4opt_service
 
         q4opt_records = q4opt_service.load(db).get("records", []) if db is not None else []
-    except (OSError, sqlite3.Error, ValueError, TypeError):
+    except Exception:
         q4opt_records = []
     # Quality rows use the unfiltered runs: bench bests live on synthetic
     # points that the project view filtering below strips out.

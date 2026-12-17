@@ -51,6 +51,12 @@ def changes(s):
     )
 
 
+def _unavailable(error):
+    detail = str(error).strip().splitlines()
+    reason = f"{type(error).__name__}: {detail[0]}" if detail else type(error).__name__
+    return f"History unavailable: {reason}"
+
+
 def samples(session, history_view, stop, q4opt_view=None):
     refresh: float = 0.0
     data = {}
@@ -58,12 +64,12 @@ def samples(session, history_view, stop, q4opt_view=None):
         if time.monotonic() >= refresh:
             try:
                 data = history_view(False)
-            except (OSError, sqlite3.Error, ValueError):
-                data = {"error": "History unavailable"}
+            except Exception as error:
+                data = {"error": _unavailable(error)}
             if q4opt_view is not None:
                 try:
                     data["q4opt"] = q4opt_view()
-                except (OSError, sqlite3.Error, ValueError):
+                except Exception:
                     data["q4opt"] = {"records": [], "count": 0}
             refresh = time.monotonic() + 10
         snap = session.snapshot() if session else {}

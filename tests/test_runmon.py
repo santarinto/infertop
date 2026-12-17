@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
-from infertop import runtime
+from infertop import cli, runtime
 from infertop.config import Settings
 from infertop.parsers import runparse
 from infertop.profiles import q4sm as q4sm_profile
@@ -706,6 +706,43 @@ class Tests(unittest.TestCase):
         self.assertEqual(len(footers), 2)
         self.assertIn("q quit   212x58", footers[0])
         self.assertIn("q quit   50x18", footers[1])
+
+    def test_samples_survives_storage_outage(self):
+        class OperationalError(Exception):
+            pass
+
+        class Stop:
+            def is_set(self):
+                return False
+
+        def broken_history(include_runs):
+            raise OperationalError("connection failed: Connection refused\nmore detail")
+
+        def broken_q4opt():
+            raise RuntimeError("psycopg missing")
+
+        sample, tail = next(cli.samples(None, broken_history, Stop(), broken_q4opt))
+        self.assertEqual(tail, [])
+        error = sample["history"]["error"]
+        self.assertIn("History unavailable", error)
+        self.assertIn("OperationalError", error)
+        self.assertIn("Connection refused", error)
+        self.assertNotIn("more detail", error)
+        self.assertEqual(sample["history"]["q4opt"], {"records": [], "count": 0})
+
+    def test_collect_converts_source_failure_to_disconnect(self):
+        import queue
+        import threading
+
+        stop = threading.Event()
+        updates = queue.Queue(maxsize=1)
+
+        def source(_stop):
+            raise RuntimeError("storage unavailable")
+            yield
+
+        display.collect(source, updates, stop)
+        self.assertIsNone(updates.get_nowait())
 
     def test_error_reporting_logs_traceback(self):
         env = cli_env(dict(os.environ, HOME=str(self.home)))

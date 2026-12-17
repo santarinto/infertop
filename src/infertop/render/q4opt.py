@@ -3,6 +3,7 @@
 from infertop.i18n import tr
 from infertop.render.common import (
     ACCENT,
+    BAD,
     DIM,
     GOOD,
     HEADER,
@@ -22,10 +23,14 @@ COLUMNS = (
     ("model", "MODEL", False, 1),
     ("quant", "QUANT", False, 1),
     ("mode", "MODE", False, 1),
+    ("topology", "TOPOLOGY", False, 1),
+    ("overlap", "OVERLAP", False, 1),
     ("decode_tps", "DECODE ros", True, 2),
     ("decode_tps_median", "DECODE med", True, 2),
     ("prefill_tps", "PREFILL ros", True, 2),
     ("prefill_tps_median", "PREFILL med", True, 2),
+    ("decode_delta_pct", "DEC d%", True, 1),
+    ("prefill_delta_pct", "PRE d%", True, 1),
     ("avg_accept", "ACCEPT", True, 3),
     ("placement", "PLACE", False, 1),
     ("vram_gib", "VRAM GiB", True, 1),
@@ -39,10 +44,14 @@ COLUMN_SETS = (
         "model",
         "quant",
         "mode",
+        "topology",
+        "overlap",
         "decode_tps",
         "decode_tps_median",
         "prefill_tps",
         "prefill_tps_median",
+        "decode_delta_pct",
+        "prefill_delta_pct",
         "avg_accept",
         "placement",
         "protocol",
@@ -52,6 +61,8 @@ COLUMN_SETS = (
         "model",
         "quant",
         "mode",
+        "topology",
+        "overlap",
         "decode_tps",
         "decode_tps_median",
         "prefill_tps",
@@ -79,22 +90,36 @@ def _mode_text(record):
     return mode + ("~" if record.get("reduced") else "")
 
 
+def _topology_cell(record, key):
+    if key == "placement":
+        placement = record.get("placement")
+        return [(str(placement), NORMAL)] if placement else [("·", DIM)]
+    if key == "topology":
+        topology = record.get("topology") or "1gpu"
+        return [(str(topology), WHITE if topology == "1gpu" else ACCENT)]
+    if key == "overlap":
+        overlap = record.get("overlap")
+        return [(str(overlap), NORMAL)] if overlap else [("·", DIM)]
+    value = record.get(key)
+    if value is None:
+        return [("·", DIM)]
+    color = GOOD if value >= 0 else BAD
+    return [(f"{value:+.1f}%", color)]
+
+
 def _cell(record, key):
-    if key == "engine":
-        return [(val(record.get("engine")), ACCENT)]
-    if key == "model":
-        return [(val(record.get("model")), TITLE)]
-    if key == "quant":
-        return [(val(record.get("quant")), WHITE)]
+    if key in ("topology", "overlap", "decode_delta_pct", "prefill_delta_pct", "placement"):
+        return _topology_cell(record, key)
+    if key in ("engine", "model", "quant"):
+        colors = {"engine": ACCENT, "model": TITLE, "quant": WHITE}
+        return [(val(record.get(key)), colors[key])]
     if key == "mode":
         color = WARN if record.get("reduced") else NORMAL
         return [(_mode_text(record), color)]
     if key == "protocol":
         color = WARN if record.get("reduced") else NORMAL
         return [(_protocol_text(record), color)]
-    if key == "placement":
-        placement = record.get("placement")
-        return [(str(placement), NORMAL)] if placement else [("·", DIM)]
+
     if key == "vram_gib":
         text = _number(record.get("vram_gib"), 1)
         return [(text, NORMAL)] if text is not None else [("·", DIM)]
@@ -162,13 +187,28 @@ def _vertical(rows, width):
         meta = [
             ("  accept ", DIM),
             (_number(record.get("avg_accept"), 3) or "·", NORMAL),
+            ("  topo ", DIM),
+            (val(record.get("topology") or "1gpu"), NORMAL),
+            ("  ovl ", DIM),
+            (val(record.get("overlap")), NORMAL),
             ("  place ", DIM),
             (val(record.get("placement")), NORMAL),
             ("  vram ", DIM),
-
             (_number(record.get("vram_gib"), 1) + " GiB" if _number(record.get("vram_gib"), 1) else "·", NORMAL),
         ]
         output.extend(wrap_item(meta, width))
+        if record.get("compare_topology"):
+            decode_delta = _number(record.get("decode_delta_pct"), 1)
+            prefill_delta = _number(record.get("prefill_delta_pct"), 1)
+            delta = [
+                ("  vs ", DIM),
+                (val(record.get("compare_topology")), NORMAL),
+                ("  decode ", DIM),
+                (decode_delta + "%" if decode_delta is not None else "·", NORMAL),
+                ("  prefill ", DIM),
+                (prefill_delta + "%" if prefill_delta is not None else "·", NORMAL),
+            ]
+            output.extend(wrap_item(delta, width))
         protocol = [("  ", DIM), (_protocol_text(record), WARN if record.get("reduced") else NORMAL)]
         output.extend(wrap_item(protocol, width))
         if source := record.get("source_path"):
@@ -218,7 +258,7 @@ def q4opt_lines(data, width):
         rows.append([])
         legend = tr(
             "ros = ratio-of-sums; med = median of 14 per-prompt medians; "
-            "· = not available; ~ = reduced protocol"
+            "· = not available; ~ = reduced/short protocol; d% = delta vs earlier topology"
         )
         rows.extend([[(txt, DIM)] for txt, _c in wrapped(legend, width, DIM)])
     else:

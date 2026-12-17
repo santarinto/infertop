@@ -318,6 +318,7 @@ def frame(
     glossary=True,
     history_only=False,
     summary_protocol=None,
+    summary_topology=None,
 ):
     """Build a bounded frame. Every long list is reachable by scrolling."""
     height, width = max(1, height), max(1, width)
@@ -382,6 +383,7 @@ def frame(
                 summary_ple=summary_ple,
                 glossary=glossary,
                 summary_protocol=summary_protocol,
+                summary_topology=summary_topology,
             )
             if focus and selected in anchors:
                 line_index = anchors[selected]
@@ -743,6 +745,7 @@ def tui(
     initial_summary_ple="iq4_nl",
     initial_glossary=True,
     initial_summary_protocol=None,
+    initial_summary_topology=None,
 ):
     with contextlib.suppress(curses.error):
         curses.curs_set(0)
@@ -757,6 +760,7 @@ def tui(
     if summary_ple not in HISTORY_PLES:
         summary_ple = "iq4_nl"
     summary_protocol = initial_summary_protocol if isinstance(initial_summary_protocol, str) else None
+    summary_topology = initial_summary_topology if isinstance(initial_summary_topology, str) else None
     prompt_min = initial_prompt_min if initial_prompt_min in (0, 2000, 4096) else 2000
     changed_only = bool(initial_changed_only)
     show_legacy = bool(initial_show_legacy)
@@ -830,6 +834,7 @@ def tui(
                         glossary=glossary,
                         history_only=history_only,
                         summary_protocol=summary_protocol,
+                        summary_topology=summary_topology,
                     )
                     focus = False
                 else:
@@ -912,6 +917,13 @@ def tui(
             elif key in (ord("e"), ord("E")) and page == 3:
                 index = HISTORY_PLES.index(summary_ple) if summary_ple in HISTORY_PLES else 0
                 summary_ple = HISTORY_PLES[(index + 1) % len(HISTORY_PLES)]
+                scroll = 0
+                selected = None
+                focus = False
+            elif key in (ord("o"), ord("O")) and page == 3 and summary:
+                topology_choices = (None, "1gpu", "2gpu-pcie-nop2p", "2gpu-nvlink")
+                index = topology_choices.index(summary_topology) if summary_topology in topology_choices else 0
+                summary_topology = topology_choices[(index + 1) % len(topology_choices)]
                 scroll = 0
                 selected = None
                 focus = False

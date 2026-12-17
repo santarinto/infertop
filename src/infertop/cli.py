@@ -21,7 +21,7 @@ from infertop import __version__, runtime  # noqa: E402
 from infertop.config import default_data_dir, load_settings  # noqa: E402
 from infertop.render import display  # noqa: E402
 from infertop.render.theme import THEME_NAMES  # noqa: E402
-from infertop.services import history, q4opt  # noqa: E402
+from infertop.services import history, q4opt, twogpu  # noqa: E402
 from infertop.services.monitor import REFRESH_SECONDS, Monitor  # noqa: E402
 from infertop.sources import timeline as events  # noqa: E402
 
@@ -133,6 +133,7 @@ def main():
     ingest = argv[:1] == ["ingest"]
     migrate_storage = argv[:1] == ["migrate-storage"]
     import_q4opt = argv[:1] == ["import-q4opt"]
+    import_two_gpu = argv[:1] == ["import-two-gpu"]
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("run_id", nargs="?")
     parser.add_argument("--history", action="store_true", help="inference trends and archived runs")
@@ -140,6 +141,13 @@ def main():
     parser.add_argument("--quality", action="store_true", help="quality (eval) history screen")
     parser.add_argument("--q4opt", action="store_true", help="q4opt panel benchmark summary screen")
     parser.add_argument("--q4opt-dir", metavar="PATH", help="q4opt sources directory for import-q4opt")
+    parser.add_argument("--two-gpu-logs", metavar="PATH", help="two-GPU research logs directory for import-two-gpu")
+    parser.add_argument("--two-gpu-bg", metavar="PATH", help="two-GPU bg run root for import-two-gpu")
+    parser.add_argument(
+        "--topology",
+        choices=q4opt.TOPOLOGIES,
+        help="summary/q4opt topology filter (1gpu, 2gpu-pcie-nop2p, 2gpu-nvlink)",
+    )
     parser.add_argument("--gate-b", metavar="RUN_ID", help="ingest Gate B accuracy JSONs from a run as kind=eval")
     parser.add_argument("--manual", metavar="JSON", help="record documented metrics without a raw run (ingest)")
     parser.add_argument("--source", choices=sorted(history.history_parse.SOURCES))
@@ -212,9 +220,12 @@ def main():
     parser.epilog = (
         "infertop ingest [RUN_ID] [--backfill] stores completed runs; "
         "infertop import-q4opt imports q4opt panel results; "
+        "infertop import-two-gpu imports two-GPU research cells (topology-aware); "
         "infertop migrate-storage --from sqlite:PATH --to postgres copies history"
     )
-    args = parser.parse_args(argv[1:] if (ingest or migrate_storage or import_q4opt) else argv)
+    args = parser.parse_args(
+        argv[1:] if (ingest or migrate_storage or import_q4opt or import_two_gpu) else argv
+    )
     overrides = {
         "root": Path(args.root).expanduser() if args.root else None,
         "db": Path(args.db).expanduser() if args.db else None,
@@ -263,6 +274,18 @@ def main():
         try:
             storage = history.open_storage(settings, db=Path(args.db).expanduser() if args.db else None)
             result = q4opt.import_dir(q4opt_root, storage)
+        except (OSError, ValueError, RuntimeError) as error:
+            parser.error(str(error))
+        print(history.encoded(result))
+        return
+    if import_two_gpu:
+        logs_dir = Path(args.two_gpu_logs).expanduser() if args.two_gpu_logs else None
+        bg_dir = Path(args.two_gpu_bg).expanduser() if args.two_gpu_bg else None
+        if logs_dir is None and bg_dir is None:
+            parser.error("import-two-gpu requires --two-gpu-logs and/or --two-gpu-bg")
+        try:
+            storage = history.open_storage(settings, db=Path(args.db).expanduser() if args.db else None)
+            result = twogpu.import_dir(logs_dir, bg_dir, storage)
         except (OSError, ValueError, RuntimeError) as error:
             parser.error(str(error))
         print(history.encoded(result))
@@ -338,6 +361,7 @@ def main():
                     initial_summary_ple=summary_ple,
                     initial_glossary=not args.no_glossary,
                     initial_summary_protocol=args.summary_protocol,
+                    initial_summary_topology=args.topology,
                 )
             )
         os.execvp("ssh", ssh)
@@ -376,7 +400,7 @@ def main():
         )
 
     if args.q4opt and not (interactive or args.feed):
-        data = q4opt.load(db)
+        data = q4opt.load(db, topology=args.topology)
         if args.json:
             print(history.encoded(data))
         else:
@@ -410,6 +434,7 @@ def main():
                 summary_ple=summary_ple,
                 glossary=not args.no_glossary,
                 summary_protocol=args.summary_protocol,
+                summary_topology=args.topology,
             )
             print("\n".join("".join(txt for txt, _ in row) for row in lines))
         return
@@ -419,7 +444,7 @@ def main():
     )
 
     def q4opt_view():
-        return q4opt.load(db)
+        return q4opt.load(db, topology=args.topology)
 
     if interactive:
         return curses.wrapper(
@@ -436,6 +461,7 @@ def main():
                 initial_summary_ple=summary_ple,
                 initial_glossary=not args.no_glossary,
                 initial_summary_protocol=args.summary_protocol,
+                initial_summary_topology=args.topology,
             )
         )
     if args.feed:

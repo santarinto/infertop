@@ -14,6 +14,25 @@ from infertop.storage.base import encoded
 from infertop.storage.sqlite import SQLiteStorage
 
 PROTOCOL = "panel-engine_rc5-v1"
+TOPOLOGIES = ("1gpu", "2gpu-pcie-nop2p", "2gpu-nvlink")
+TOPOLOGY_ALIASES = {
+    "1gpu": "1gpu",
+    "2gpu-pcie-nop2p": "2gpu-pcie-nop2p",
+    "2gpu-nop2p": "2gpu-pcie-nop2p",
+    "2gpu-nvlink": "2gpu-nvlink",
+}
+TOPOLOGY_ORDER = {name: index for index, name in enumerate(TOPOLOGIES)}
+
+
+def normalize_topology(value, layout=None):
+    """Normalize a topology label; missing/unknown values count as 1gpu."""
+    key = str(value or "").strip().lower()
+    if key in TOPOLOGY_ALIASES:
+        return TOPOLOGY_ALIASES[key]
+    layout_key = str(layout or "").strip().lower()
+    if layout_key in ("pp2", "replicas"):
+        return "2gpu-pcie-nop2p"
+    return "1gpu"
 ENGINE_LLAMA = "llama.cpp"
 ENGINE_RC5 = "engine_rc5"
 ENGINE_MAYA = "Maya"
@@ -249,6 +268,15 @@ def _make_record(
     protocol_detail=None,
     pack=None,
     elapsed_s=None,
+    topology=None,
+    overlap=None,
+    ple=None,
+    experiment=None,
+    cell=None,
+    variant=None,
+    warmup_rounds=None,
+    measured_rounds=None,
+    wall_tps=None,
 ):
     allowed_modes = {"nospec", "spec", "mtp", "dflash2"}
     mode = MODE_MAP.get(str(mode or "").lower(), str(mode or "").lower() or "nospec")
@@ -259,15 +287,20 @@ def _make_record(
     decode_tps = _num(decode_tps)
     if prefill_tps is None and decode_tps is None:
         return None
-    warmup_rounds, measured_rounds = _rounds(
-        dict(
-            prompt_count=prompt_count,
-            requests=requests,
-            measured_requests=measured_requests,
-            warmup_rounds=1 if not reduced else None,
-            measured_rounds=1 if reduced else None,
+    if warmup_rounds is None or measured_rounds is None:
+        auto_warmup, auto_measured = _rounds(
+            dict(
+                prompt_count=prompt_count,
+                requests=requests,
+                measured_requests=measured_requests,
+                warmup_rounds=1 if not reduced else None,
+                measured_rounds=1 if reduced else None,
+            )
         )
-    )
+        if warmup_rounds is None:
+            warmup_rounds = auto_warmup
+        if measured_rounds is None:
+            measured_rounds = auto_measured
     mtime_i = float(mtime or 0)
     record = dict(
         run_id=_record_id(engine, model, quant, mode),
@@ -313,6 +346,13 @@ def _make_record(
         requests=_integer(requests),
         measured_requests=_integer(measured_requests),
         elapsed_s=_num(elapsed_s),
+        topology=normalize_topology(topology),
+        overlap=overlap if overlap in ("on", "off") else None,
+        ple=ple if ple in ("iq4_nl", "bf16", "q8_0", "f16") else None,
+        experiment=experiment,
+        cell=cell,
+        variant=variant,
+        wall_tps=_num(wall_tps),
         gate_stages=[],
         verifications=[],
         measurements=[],
@@ -831,10 +871,80 @@ def _storage(target):
     return SQLiteStorage(Path(target).expanduser())
 
 
-def load(target):
+def _overlap_key(record):
+    return "on" if record.get("overlap") == "on" else "off"
+
+
+def attach_topology_comparisons(records):
+    """Add before/after deltas between ordered topologies for matching cells."""
+    groups: dict[Any, list[dict[str, Any]]] = {}
+    for record in records:
+        key = (
+            record.get("engine"),
+            record.get("model"),
+            record.get("quant"),
+            record.get("mode"),
+            record.get("ple"),
+            record.get("protocol_detail"),
+            bool(record.get("reduced")),
+        )
+        groups.setdefault(key, []).append(record)
+    for members in groups.values():
+        for record in members:
+            topology = normalize_topology(record.get("topology"))
+            rank = TOPOLOGY_ORDER.get(topology, 99)
+            earlier = [
+                item
+                for item in members
+                if item is not record and TOPOLOGY_ORDER.get(normalize_topology(item.get("topology")), 99) < rank
+            ]
+            if not earlier:
+                continue
+            same_overlap = [item for item in earlier if _overlap_key(item) == _overlap_key(record)]
+            candidates = same_overlap or earlier
+            best_rank = max(
+                TOPOLOGY_ORDER.get(normalize_topology(item.get("topology")), 99) for item in candidates
+            )
+            candidates = [
+                item
+                for item in candidates
+                if TOPOLOGY_ORDER.get(normalize_topology(item.get("topology")), 99) == best_rank
+            ]
+            candidates.sort(
+                key=lambda item: (
+                    _num(item.get("started")) or 0.0,
+                    _num(item.get("finished_at")) or 0.0,
+                    _num(item.get("decode_tps")) or 0.0,
+                ),
+                reverse=True,
+            )
+            base = candidates[0]
+            record["compare_topology"] = normalize_topology(base.get("topology"))
+            record["compare_run_id"] = base.get("run_id")
+            for metric, field in (("decode", "decode_tps"), ("prefill", "prefill_tps")):
+                current = _num(record.get(field))
+                baseline = _num(base.get(field))
+                record[f"{metric}_delta_pct"] = (
+                    round((current / baseline - 1.0) * 100.0, 2) if current and baseline else None
+                )
+
+
+def load(target, topology=None):
     """Return imported q4opt records sorted by decode ratio-of-sums descending."""
     runs = _storage(target).read_runs()
-    records = [run for run in runs if run.get("kind") == "q4opt"]
+    all_records = []
+    for run in runs:
+        if run.get("kind") != "q4opt":
+            continue
+        record = dict(run)
+        record["topology"] = normalize_topology(record.get("topology"))
+        all_records.append(record)
+    attach_topology_comparisons(all_records)
+    records = [
+        record
+        for record in all_records
+        if not topology or record["topology"] == normalize_topology(topology)
+    ]
     records.sort(
         key=lambda record: (
             record.get("decode_tps") is not None,
@@ -851,5 +961,6 @@ def load(target):
         schema_version=1,
         count=len(records),
         reduced=sum(1 for record in records if record.get("reduced")),
+        topologies=sorted({record["topology"] for record in records}),
         records=records,
     )

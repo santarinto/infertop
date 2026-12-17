@@ -436,6 +436,8 @@ SUMMARY_BUCKET_SIZES = (("2K", 2048), ("4K", 4096), ("32K", 32768))
 SUMMARY_PANEL_BUCKET = "PANEL"
 SUMMARY_PANEL_MAX_NEW = 128
 SUMMARY_PLACEMENTS = ("1gpu", "1gpu+ram", "?")
+SUMMARY_TOPOLOGIES = ("1gpu", "2gpu-pcie-nop2p", "2gpu-nvlink")
+SUMMARY_TOPOLOGY_ORDER = {name: index for index, name in enumerate(SUMMARY_TOPOLOGIES)}
 SUMMARY_ENGINES = ("llama.cpp", "Strata", "Maya")
 PANEL_PROTOCOL = "panel-engine_rc5-v1"
 LEGACY_PROTOCOL = "legacy"
@@ -458,13 +460,17 @@ def _q4opt_qwen4_model(record):
 def _q4opt_summary_records(q4opt_records, base_order=0):
     """Convert imported q4opt records into main Summary records per protocol."""
     records = []
-    for index, record in enumerate(q4opt_records or []):
+    ordered = sorted(
+        enumerate(record for record in (q4opt_records or []) if isinstance(record, dict)),
+        key=lambda item: ((item[1].get("started") or 0), item[0]),
+    )
+    for index, record in ((index, record) for index, (_, record) in enumerate(ordered)):
         if not isinstance(record, dict):
             continue
         engine = record.get("engine")
         model, meta = _q4opt_qwen4_model(record)
         qwen4 = model in (quantmeta.BASE_MODEL, quantmeta.CYBER_MODEL)
-        if qwen4 and engine != "engine_rc5":
+        if qwen4 and not str(engine or "").startswith("engine_"):
             continue
         raw_mode = str(record.get("mode") or "").lower()
         mode = (
@@ -503,6 +509,8 @@ def _q4opt_summary_records(q4opt_records, base_order=0):
                 ple="?",
                 placement=placement,
                 placement_group=_summary_placement_group(placement),
+                topology=_summary_topology(record.get("topology")),
+                overlap=_summary_overlap(record.get("overlap")),
                 bucket=SUMMARY_PANEL_BUCKET,
                 mode=mode,
                 decode=decode,
@@ -557,6 +565,19 @@ def _summary_placement(protocol):
 
 def _summary_placement_group(placement):
     return "1gpu+ram" if placement == "1gpu+ram" else "hot"
+
+
+def _summary_topology(value):
+    key = str(value or "").strip().lower()
+    if key in SUMMARY_TOPOLOGIES:
+        return key
+    if key in ("2gpu-nop2p",):
+        return "2gpu-pcie-nop2p"
+    return SUMMARY_TOPOLOGIES[0]
+
+
+def _summary_overlap(value):
+    return value if value in ("on", "off") else None
 
 
 def _summary_ple(protocol):
@@ -722,6 +743,8 @@ def _summary_records(runs, q4opt_records=None):
                     ple=_summary_ple(p),
                     placement=placement,
                     placement_group=_summary_placement_group(placement),
+                    topology=_summary_topology(p.get("topology") or (p.get("flags") or {}).get("topology")),
+                    overlap=_summary_overlap(p.get("overlap")),
                     bucket=_summary_bucket(p.get("prompt_len")),
                     mode=p["mode"],
                     decode=_positive(point, "decode_tps"),
@@ -758,6 +781,8 @@ def _summary_records(runs, q4opt_records=None):
                 p["mode"],
                 point.get("repeat"),
                 _summary_protocol(p),
+                _summary_topology(p.get("topology") or (p.get("flags") or {}).get("topology")),
+                _summary_overlap(p.get("overlap")),
             )
             group = panel_groups.setdefault(key, {"decode": [], "prefill": [], "accept": []})
             decode = _positive(point, "decode_tps")
@@ -786,6 +811,8 @@ def _summary_records(runs, q4opt_records=None):
             mode,
             _repeat,
             protocol,
+            topology,
+            overlap,
         ) = key
         decode = None
         if values["decode"]:
@@ -812,6 +839,8 @@ def _summary_records(runs, q4opt_records=None):
             ple=ple,
             placement=placement,
             placement_group=_summary_placement_group(placement),
+            topology=topology,
+            overlap=overlap,
             bucket=SUMMARY_PANEL_BUCKET,
             mode=mode,
             decode=decode,
@@ -937,12 +966,23 @@ def _summary_rows(runs, q4opt_records=None):
             record["quant_key"],
             record["ple"],
             record["placement_group"],
+            record.get("topology", "1gpu"),
+            record.get("overlap"),
             record["bucket"],
         )
         grouped.setdefault(key, []).append(record)
     bucket_order = (*SUMMARY_BUCKETS, SUMMARY_PANEL_BUCKET)
     rows = []
-    for (protocol, model, quant_key, ple, placement_group, bucket), bucket_records in grouped.items():
+    for (
+        protocol,
+        model,
+        quant_key,
+        ple,
+        placement_group,
+        topology,
+        overlap,
+        bucket,
+    ), bucket_records in grouped.items():
         run_values, run_meta = _run_values(bucket_records)
         if not run_values:
             continue
@@ -1009,6 +1049,8 @@ def _summary_rows(runs, q4opt_records=None):
                 ple=ple,
                 placement=placement,
                 placement_group=placement_group,
+                topology=topology,
+                overlap=overlap,
                 mixed=mixed,
                 bucket=bucket,
                 synthetic=bool(run_meta[latest_order]["synthetic"]),
@@ -1040,6 +1082,9 @@ def _summary_rows(runs, q4opt_records=None):
             row["ple"],
             SUMMARY_PLACEMENTS.index(row["placement"]) if row["placement"] in SUMMARY_PLACEMENTS else 9,
             row["placement"],
+            SUMMARY_TOPOLOGY_ORDER.get(str(row.get("topology") or "1gpu"), 9),
+            row.get("topology", ""),
+            row.get("overlap") or "",
             bucket_order.index(row["bucket"]) if row["bucket"] in bucket_order else 9,
             row["bucket"],
             row.get("protocol", ""),
@@ -1062,7 +1107,9 @@ def _summary_grid(runs, q4opt_records=None):
             meta = quantmeta.classify(point["quant"])
             placement = _summary_placement(p)
             group = _summary_placement_group(placement)
-            key = (protocol, meta["model"], quant_key, group)
+            topology = _summary_topology(p.get("topology") or (p.get("flags") or {}).get("topology"))
+            overlap = _summary_overlap(p.get("overlap"))
+            key = (protocol, meta["model"], quant_key, group, topology, overlap)
             entity = entities.setdefault(
                 key,
                 {
@@ -1074,6 +1121,8 @@ def _summary_grid(runs, q4opt_records=None):
                     "author": meta["author"],
                     "placement_group": group,
                     "placement": placement,
+                    "topology": topology,
+                    "overlap": overlap,
                     "placement_order": order,
                     "ples": set(),
                     "packs": set(),
@@ -1089,7 +1138,16 @@ def _summary_grid(runs, q4opt_records=None):
             if ple in SUMMARY_PLES:
                 entity["ples"].add(ple)
     for record in _q4opt_summary_records(q4opt_records, base_order=len(runs) + 1):
-        key = (record["protocol"], record["model"], record["quant_key"], record["placement_group"])
+        topology = record.get("topology", "1gpu")
+        overlap = record.get("overlap")
+        key = (
+            record["protocol"],
+            record["model"],
+            record["quant_key"],
+            record["placement_group"],
+            topology,
+            overlap,
+        )
         entity = entities.setdefault(
             key,
             {
@@ -1101,6 +1159,8 @@ def _summary_grid(runs, q4opt_records=None):
                 "author": record["author"],
                 "placement_group": record["placement_group"],
                 "placement": record["placement"],
+                "topology": topology,
+                "overlap": overlap,
                 "placement_order": record["order"],
                 "ples": set(),
                 "packs": set(),
@@ -1120,7 +1180,7 @@ def _summary_grid(runs, q4opt_records=None):
     if q4opt_records:
         for quant in SUMMARY_PLACEHOLDER_QUANTS:
             meta = quantmeta.classify(quant)
-            key = (PANEL_PROTOCOL, meta["model"], meta["key"], "hot")
+            key = (PANEL_PROTOCOL, meta["model"], meta["key"], "hot", "1gpu", None)
             if key in entities:
                 continue
             entities[key] = {
@@ -1132,6 +1192,8 @@ def _summary_grid(runs, q4opt_records=None):
                 "author": meta["author"],
                 "placement_group": "hot",
                 "placement": "?",
+                "topology": "1gpu",
+                "overlap": None,
                 "placement_order": len(runs) + len(q4opt_records) + 1,
                 "ples": set(),
                 "packs": set(),
@@ -1149,6 +1211,8 @@ def _summary_grid(runs, q4opt_records=None):
             author=entity["author"],
             placement=entity["placement"],
             placement_group=entity["placement_group"],
+            topology=entity.get("topology", "1gpu"),
+            overlap=entity.get("overlap"),
             ples=sorted(entity["ples"], key=lambda value: SUMMARY_PLES.index(value)),
             pack=" / ".join(sorted(entity.get("packs") or ())) or None,
             reduced=entity.get("reduced", False),
@@ -1165,6 +1229,9 @@ def _summary_grid(runs, q4opt_records=None):
             val_casefold(entity["quant"]),
             SUMMARY_PLACEMENTS.index(entity["placement"]) if entity["placement"] in SUMMARY_PLACEMENTS else 9,
             entity["placement"],
+            SUMMARY_TOPOLOGY_ORDER.get(str(entity.get("topology") or "1gpu"), 9),
+            entity.get("topology", ""),
+            entity.get("overlap") or "",
             entity["protocol"],
         )
     )
@@ -1464,6 +1531,48 @@ def _main_from_row(main_row, llama, ple):
     )
 
 
+def _summary_topology_comparisons(rows):
+    grouped: dict[Any, Any] = {}
+    for row in rows:
+        topology = _summary_topology(row.get("topology"))
+        overlap = row.get("overlap")
+        for mode in SUMMARY_MODES:
+            if mode == "nospec":
+                stats = row.get("nospec") or {}
+            elif mode == "dflash2":
+                stats = row.get("dflash2") or {}
+            else:
+                stats = {}
+            decode = stats.get("now") if isinstance(stats, dict) else None
+            prefill = (row.get("prefill") or {}).get(mode)
+            if decode is None and prefill is None:
+                continue
+            key = (row.get("model"), row.get("quant_key"), row.get("ple"), row.get("bucket"), overlap, mode)
+            slot = grouped.setdefault(key, dict(model=row.get("model"), quant_key=row.get("quant_key"),
+                                                ple=row.get("ple"), bucket=row.get("bucket"),
+                                                overlap=overlap, mode=mode,
+                                                decode={}, prefill={}))
+            if decode is not None:
+                slot["decode"][topology] = decode
+            if prefill is not None:
+                slot["prefill"][topology] = prefill
+    comparisons = []
+    for slot in grouped.values():
+        present = [topo for topo in SUMMARY_TOPOLOGIES if topo in slot["decode"] or topo in slot["prefill"]]
+        if len(present) < 2:
+            continue
+        deltas = {}
+        for previous, current in zip(present, present[1:], strict=False):
+            delta = {}
+            for field in ("decode", "prefill"):
+                base = slot[field].get(previous)
+                value = slot[field].get(current)
+                delta[field] = round((value / base - 1.0) * 100.0, 2) if base and value else None
+            deltas[f"{current}_vs_{previous}"] = delta
+        comparisons.append(dict(slot, topologies=present, deltas=deltas))
+    return comparisons
+
+
 def history_summary(runs, q4opt_records=None):
     rows, running_configs = _summary_rows(runs, q4opt_records)
     grid = _summary_grid(runs, q4opt_records)
@@ -1513,6 +1622,11 @@ def history_summary(runs, q4opt_records=None):
         default_protocol=default_protocol,
         main=main,
         main_by_ple=main_by_ple,
+        topologies=sorted(
+            {_summary_topology(row.get("topology")) for row in rows}
+            | {_summary_topology(entity.get("topology")) for entity in grid}
+        ),
+        topology_comparison=_summary_topology_comparisons(rows),
         reference=dict(
             min_prompt=SUMMARY_MIN_PROMPT,
             max_new=SUMMARY_MAX_NEW,

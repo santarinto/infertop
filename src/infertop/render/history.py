@@ -54,6 +54,23 @@ from infertop.render.common import (
     wrapped,
 )
 
+SUMMARY_TOPOLOGY_ORDER = {"1gpu": 0, "2gpu-pcie-nop2p": 1, "2gpu-nvlink": 2}
+
+
+def _topology_value(value):
+    text = str(value or "").strip().lower()
+    if text in SUMMARY_TOPOLOGY_ORDER:
+        return text
+    if text == "2gpu-nop2p":
+        return "2gpu-pcie-nop2p"
+    return "1gpu"
+
+
+def _overlap_value(value):
+    return value if value in ("on", "off") else None
+
+
+
 
 def history_label(row):
     p = row["protocol"]
@@ -882,6 +899,8 @@ def _reference_entities(entities, ple):
         )
         if placement != "1gpu":
             continue
+        if _topology_value(entity.get("topology")) != "1gpu":
+            continue
         if ple != "all" and entity.get("ple") != ple:
             continue
         references.setdefault(entity.get("ple"), entity)
@@ -900,6 +919,8 @@ def _summary_pending_row(config, ple):
         ple=ple,
         placement=config.get("placement", "?"),
         placement_group=config.get("placement_group", "hot"),
+        topology="1gpu",
+        overlap=None,
         bucket=config.get("bucket", "?"),
         synthetic=False,
         running=True,
@@ -914,20 +935,23 @@ def _summary_pending_row(config, ple):
     )
 
 
-def _summary_entities(data, ple, base_only, protocol=None):
+def _summary_entities(data, ple, base_only, protocol=None, topology_filter=None):
     panel_protocol = protocol == "panel-engine_rc5-v1"
+    topology_filter = _topology_value(topology_filter) if topology_filter else None
     all_rows = [
         row
         for row in data.get("rows") or []
-        if protocol is None or row.get("protocol", "legacy") == protocol
+        if (protocol is None or row.get("protocol", "legacy") == protocol)
+        and (topology_filter is None or _topology_value(row.get("topology")) == topology_filter)
     ]
     grid = [
         entity
         for entity in data.get("grid") or []
-        if protocol is None or entity.get("protocol", "legacy") == protocol
+        if (protocol is None or entity.get("protocol", "legacy") == protocol)
+        and (topology_filter is None or _topology_value(entity.get("topology")) == topology_filter)
     ]
     pending_rows = []
-    if ple != "all" and not panel_protocol:
+    if ple != "all" and not panel_protocol and topology_filter in (None, "1gpu"):
         existing = {
             (
                 row.get("model"),
@@ -963,6 +987,8 @@ def _summary_entities(data, ple, base_only, protocol=None):
                 author=row.get("author"),
                 placement=row.get("placement"),
                 placement_group=row.get("placement_group", "hot"),
+                topology=_topology_value(row.get("topology")),
+                overlap=_overlap_value(row.get("overlap")),
                 ples=[] if panel_protocol else [row.get("ple")],
                 reduced=row.get("reduced", False),
                 main_engine=row.get("main_engine"),
@@ -975,11 +1001,15 @@ def _summary_entities(data, ple, base_only, protocol=None):
         group = entity.get("placement_group") or (
             "1gpu+ram" if entity.get("placement") == "1gpu+ram" else "hot"
         )
-        grid_key = (entity.get("model"), entity.get("quant_key"), group)
+        topology = _topology_value(entity.get("topology"))
+        overlap = _overlap_value(entity.get("overlap"))
+        grid_key = (entity.get("model"), entity.get("quant_key"), group, topology, overlap)
         if grid_key not in grouped_grid:
             grouped_grid[grid_key] = dict(
                 entity,
                 placement_group=group,
+                topology=topology,
+                overlap=overlap,
                 ples=set(entity.get("ples") or []),
                 placements=set(),
                 reduced=bool(entity.get("reduced")),
@@ -998,7 +1028,7 @@ def _summary_entities(data, ple, base_only, protocol=None):
         if entity.get("main_engine") and not grouped_grid[grid_key].get("main_engine"):
             grouped_grid[grid_key]["main_engine"] = entity.get("main_engine")
     entities = []
-    for (model, quant_key, placement_group), entity in grouped_grid.items():
+    for (model, quant_key, placement_group, topology, overlap), entity in grouped_grid.items():
         chosen_ples: list[Any]
         if panel_protocol:
             chosen_ples = ["?"]
@@ -1039,6 +1069,8 @@ def _summary_entities(data, ple, base_only, protocol=None):
                             )
                         )
                         and candidate.get("placement_group", "hot") == placement_group
+                        and _topology_value(candidate.get("topology")) == topology
+                        and _overlap_value(candidate.get("overlap")) == overlap
                         and candidate.get("bucket") == bucket
                     ),
                     None,
@@ -1075,6 +1107,8 @@ def _summary_entities(data, ple, base_only, protocol=None):
                     ple=chosen_ple,
                     placement=placement,
                     placement_group=placement_group,
+                    topology=topology,
+                    overlap=overlap,
                     buckets=buckets,
                     has_data=any(bucket_row is not None for bucket_row in buckets.values()),
                     reduced=reduced,
@@ -1101,6 +1135,9 @@ def _summary_entities(data, ple, base_only, protocol=None):
             ple_rank.get(val(entity.get("ple")), 9),
             placement_rank.get(val(entity.get("placement")), 9),
             val(entity.get("placement")),
+            SUMMARY_TOPOLOGY_ORDER.get(_topology_value(entity.get("topology")), 9),
+            val(entity.get("topology")),
+            val(entity.get("overlap")),
         )
     )
     return entities, ple == "all" and not panel_protocol
@@ -1132,6 +1169,8 @@ HELP_SECTIONS = (
             "PREFILL = prompt processing speed tok/s (separate nospec/dflash2)",
             "ACCEPT = average accepted tokens per speculation step (dflash2 only; nospec has no accept)",
             "PLACE = 1gpu (fully on one card) / 1gpu+ram (offload to RAM) / ? (unknown) / mixed (mixed)",
+            "TOPOLOGY = 1gpu / 2gpu-pcie-nop2p (two cards, PCIe, no NVLink) / 2gpu-nvlink "
+            "(missing topology in old records is counted as 1gpu); OVERLAP = PP2 prefill overlap on/off",
             "BUCKET = PANEL (whole Spec-Bench panel, ratio-of-sums median); 2K/4K/32K — "
             "future real long prompts ~2048/~4096/~32768 (32 new tokens); "
             "control 2048×32 of the matrix is synthetic, not in summary and shown in detailed (v)",
@@ -1155,7 +1194,8 @@ HELP_SECTIONS = (
         "KEY BINDINGS",
         (
             "? / h — help; Esc / ? / h / q — close help",
-            "v — summary/detailed; t — protocol (summary); e — PLE (iq4_nl/bf16/q8_0/f16/all); b — base-only",
+            "v — summary/detailed; t — protocol (summary); e — PLE (iq4_nl/bf16/q8_0/f16/all); b — base-only; "
+            "o — topology (all / 1gpu / 2gpu-pcie-nop2p / 2gpu-nvlink)",
             "p — prompt≥ (0/2000/4096); c — changes only; l — legacy/incompatible; s — sort",
             "Tab — metrics; i — details; j/k — selection; Enter — expand series/repeats",
             "1..6 — sections; ←/→ — sections; ↑/↓/PgUp/PgDn/Home — scroll; q — quit",
@@ -1212,6 +1252,8 @@ def _summary_vertical_items(
     reference=False,
     buckets=None,
     show_vram=False,
+    show_topology=False,
+    show_overlap=False,
 ):
     buckets = buckets or SUMMARY_FIXED_BUCKETS
     quant = quant_segments(entity.get("quant"))
@@ -1231,6 +1273,10 @@ def _summary_vertical_items(
     if entity.get("placeholder"):
         placement_tag = "—"
     tags.append(placement_tag)
+    if show_topology:
+        tags.append(_topology_value(entity.get("topology")))
+    if show_overlap:
+        tags.append("ovl " + (_overlap_value(entity.get("overlap")) or "·"))
     quant.append((f" · {' · '.join(tags)}", DIM))
     items = [quant]
     if not entity.get("has_data"):
@@ -1346,6 +1392,20 @@ def _summary_placement_cell(placement, dim=False):
     return [(text, color)]
 
 
+def _summary_topology_cell(topology, dim=False):
+    text = _topology_value(topology)
+    color = DIM if dim else (WHITE if text == "1gpu" else ACCENT)
+    return [(text, color)]
+
+
+def _summary_overlap_cell(overlap, dim=False):
+    text = _overlap_value(overlap)
+    if text is None:
+        return [("·", DIM)]
+    color = DIM if dim else WHITE
+    return [(text, color)]
+
+
 def _summary_grid_row(
     entity,
     bucket,
@@ -1355,6 +1415,8 @@ def _summary_grid_row(
     engine_index,
     entity_placement,
     *,
+    show_topology=False,
+    show_overlap=False,
     placeholder=False,
     quant_cell=None,
     reference=False,
@@ -1370,6 +1432,10 @@ def _summary_grid_row(
             cells.append([(dash, DIM)])
         else:
             cells.append(_summary_placement_cell(entity.get("placement"), dim=True))
+        if show_topology:
+            cells.append([(dash, DIM)])
+        if show_overlap:
+            cells.append([(dash, DIM)])
         cells.append([(dash, DIM)])
         if show_vram:
             cells.append([(dash, DIM)])
@@ -1383,6 +1449,12 @@ def _summary_grid_row(
             else (row.get("placement") if row is not None else entity_placement)
         )
         cells.append(_summary_placement_cell(placement))
+        if show_topology:
+            topology = row.get("topology") if row is not None else entity.get("topology")
+            cells.append(_summary_topology_cell(topology))
+        if show_overlap:
+            overlap = row.get("overlap") if row is not None else entity.get("overlap")
+            cells.append(_summary_overlap_cell(overlap))
         cells.append(_bucket_cell(bucket, reference=reference))
         if show_vram:
             cells.append(
@@ -1422,6 +1494,14 @@ def _summary_family_heading(entity, maya_packs):
     return quantmeta.recipe_heading(recipe, entity.get("author"))
 
 
+def _summary_topologies(data):
+    values = set()
+    for key in ("rows", "grid"):
+        for item in data.get(key) or []:
+            values.add(_topology_value(item.get("topology")))
+    return values
+
+
 def summary_lines(
     history,
     width,
@@ -1431,6 +1511,7 @@ def summary_lines(
     summary_ple="iq4_nl",
     glossary=True,
     summary_protocol=None,
+    summary_topology=None,
 ):
     data = history.get("summary") or {}
     protocols = list(data.get("protocols") or [])
@@ -1459,7 +1540,14 @@ def summary_lines(
     else:
         view = data
     ple = _normalize_ple(summary_ple)
-    entities, show_ple = _summary_entities(view, ple, base_only, protocol)
+    topology_filter = _topology_value(summary_topology) if summary_topology else None
+    if topology_filter and topology_filter not in (_summary_topologies(view)):
+        topology_filter = None
+    entities, show_ple = _summary_entities(view, ple, base_only, protocol, topology_filter)
+    show_topology = topology_filter is not None or any(
+        _topology_value(entity.get("topology")) != "1gpu" for entity in entities
+    )
+    show_overlap = any(_overlap_value(entity.get("overlap")) for entity in entities)
     ple_label = "ALL" if ple == "all" else ple.upper()
     out = _summary_intro(
         width,
@@ -1479,7 +1567,12 @@ def summary_lines(
     header = ["QUANT"]
     if show_ple:
         header.append("PLE")
-    header += ["PLACE", "BUCKET"]
+    header += ["PLACE"]
+    if show_topology:
+        header.append("TOPOLOGY")
+    if show_overlap:
+        header.append("OVERLAP")
+    header += ["BUCKET"]
     if show_vram:
         header.append("VRAM")
     header += [
@@ -1528,6 +1621,8 @@ def summary_lines(
                         show_vram,
                         engine_index,
                         entity_placement,
+                        show_topology=show_topology,
+                        show_overlap=show_overlap,
                         quant_cell=quant_cell,
                         reference=reference_row,
                     )
@@ -1542,6 +1637,8 @@ def summary_lines(
                     show_vram,
                     engine_index,
                     entity_placement,
+                    show_topology=show_topology,
+                    show_overlap=show_overlap,
                     placeholder=True,
                 )
                 entity_rows.append(cells)
@@ -1625,6 +1722,8 @@ def summary_lines(
                 reference=is_reference(entity),
                 buckets=render_buckets,
                 show_vram=show_vram,
+                show_topology=show_topology,
+                show_overlap=show_overlap,
             )
             prepared.append((entity, items))
         previous_model = None
@@ -1676,6 +1775,7 @@ def history_lines(
     summary_ple="iq4_nl",
     glossary=True,
     summary_protocol=None,
+    summary_topology=None,
 ):
     rows = []
     if history.get("error"):
@@ -1689,6 +1789,7 @@ def history_lines(
             summary_ple=summary_ple,
             glossary=glossary,
             summary_protocol=summary_protocol,
+            summary_topology=summary_topology,
         )
     groups, measurements, sizes, model_has_sizes = _groups_and_measurements(
         history,

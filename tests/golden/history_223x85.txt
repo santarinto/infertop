@@ -2,7 +2,7 @@ infertop · History · Summary   Protocol: legacy · PLE: IQ4_NL · Filter: all 
                                                  │            DECODE nospec             │            DECODE dflash2           │        PREFILL tok/s        │     ACCEPT avg    │                   COMPARISON
                                                  │ ──────────────────────────────────── │ ─────────────────────────────────── │ ─────────────────────────── │ ───────────────── │ ─────────────────────────────────────────────
 QUANT                PLACE         BUCKET        │        START          NOW         Δ% │        START         NOW         Δ% │           ns            df2 │               df2 │        llama.cpp         Strata          Maya
-Qwen4-35B-A3B-Cyber · sergiogmn fine-tune on top of Qwen4-35B-A3B (LoRA/abliterated), arch qwen4_moe/qwen4exp
+Qwen4-35B-A3B-Cyber · fine-tune
   CYBER · sergiogmn
 CYBER-Q4_K_M         1gpu          PANEL         │            —         88.0          — │            ·           ·          · │        900.0              · │                 · │                ·              ·             ·
 ├─                   1gpu          2K            │            ·            ·          · │            ·           ·          · │            ·              · │                 · │                ·              ·             ·

@@ -17,7 +17,7 @@ UNKNOWN = "?"
 
 MODEL_DESCRIPTIONS = {
     BASE_MODEL: {
-        "description": "Qwen base model (Alibaba), MoE 35B/3B active, arch qwen4_moe/qwen4exp",
+        "description": "base model",
         "source": (
             "GGUF general.name=Qwen4-35B-A3B, general.architecture=qwen4exp, general.size_label=256x23B; "
             "HF Qwen/Qwen4-35B-A3B: author Qwen, model_type qwen4_moe, "
@@ -25,7 +25,7 @@ MODEL_DESCRIPTIONS = {
         ),
     },
     CYBER_MODEL: {
-        "description": "sergiogmn fine-tune on top of Qwen4-35B-A3B (LoRA/abliterated), arch qwen4_moe/qwen4exp",
+        "description": "fine-tune",
         "source": (
             "Cyber GGUF: general.name=Qwen4-35B-A3B-Cyber, general.base_model.0.repo_url="
             "https://huggingface.co/Qwen/Qwen4-35B-A3B, general.tags include abliterated/cybersecurity/red-teaming; "
@@ -34,15 +34,15 @@ MODEL_DESCRIPTIONS = {
         ),
     },
     "GLM-5.3-Flash": {
-        "description": "run through Maya (Maya-S24 IQ2_XXS_S / Maya-XS IQ1_S)",
+        "description": "via Maya",
         "source": "q4opt competitor panel metadata",
     },
     "DeepSeek-V4.1-Flash": {
-        "description": "Maya-XS v2 IQ1_S, reduced protocol",
+        "description": "via Maya",
         "source": "q4opt competitor panel metadata",
     },
     "HY4-Flash": {
-        "description": "Tencent Maya-S IQ2_S, reduced protocol",
+        "description": "via Maya",
         "source": "q4opt competitor panel metadata",
     },
     UNKNOWN: {

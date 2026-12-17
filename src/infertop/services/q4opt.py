@@ -54,9 +54,18 @@ def _num(value):
 
 
 def _integer(value):
-    if isinstance(value, bool) or not isinstance(value, int):
+    if isinstance(value, bool):
         return None
-    return value
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, str) and re.fullmatch(r"[0-9,]+", value.strip()):
+        try:
+            return int(value.replace(",", ""))
+        except ValueError:
+            return None
+    return None
 
 
 def _read_json(path, limit=4 * 1024 * 1024):
@@ -311,7 +320,26 @@ def _make_record(
     return record
 
 
-def _summary_record(doc, *, engine, model, quant, mode, mode_raw, source_group, source_path, mtime, pack=None):
+def _summary_record(
+    doc,
+    *,
+    engine,
+    model,
+    quant,
+    mode,
+    mode_raw,
+    source_group,
+    source_path,
+    mtime,
+    pack=None,
+    placement=None,
+    placement_declared=None,
+    vram_gib=None,
+    ram_gib=None,
+    resident_pct=None,
+    resident_count=None,
+    total_experts=None,
+):
     if not isinstance(doc, dict):
         return None
     return _make_record(
@@ -332,6 +360,13 @@ def _summary_record(doc, *, engine, model, quant, mode, mode_raw, source_group, 
         avg_accept_median=_summary_accept_median(doc),
         accept_total_ratio=doc.get("avg_accept_meanlen_total_ratio")
         or doc.get("avg_accept_meanlen_est_total_ratio"),
+        placement=placement,
+        placement_declared=placement_declared,
+        vram_gib=vram_gib,
+        ram_gib=ram_gib,
+        resident_pct=resident_pct,
+        resident_count=resident_count,
+        total_experts=total_experts,
         protocol_detail=_summary_protocol(doc),
         prompt_count=doc.get("prompt_count"),
         requests=doc.get("requests"),
@@ -422,6 +457,66 @@ def _llama_placement(entry):
         if vram_gib is None and (match := re.search(r"~?([0-9.]+)\s*MiB", summary)):
             vram_gib = float(match[1]) / 1024
     return placement_name, vram_gib, ram_gib
+
+
+def _maya_placement(raw, log_text=""):  # noqa: C901
+    """Extract placement/residency from a maya bench raw document (read-only)."""
+    if not isinstance(raw, dict):
+        return {}
+    info_value = raw.get("info")
+    info: dict[Any, Any] = info_value if isinstance(info_value, dict) else {}
+    resident = _integer(info.get("vram_slots"))
+    if resident is None:
+        resident = _integer(info.get("expert_slots"))
+    total = _integer(info.get("experts"))
+    if match := re.search(r"tiers warm:\s*(\d+)\s+experts", log_text):
+        total = int(match[1])
+    if total is None:
+        cpu = _integer(info.get("cpu_experts"))
+        if cpu is None:
+            cpu = _integer(info.get("ram_experts"))
+        if resident is not None and cpu is not None:
+            total = resident + cpu
+    if total is None:
+        ram_slots = _integer(info.get("ram_slots"))
+        if resident is not None and ram_slots is not None:
+            total = resident + ram_slots
+    resident_pct = None
+    if resident is not None and total and total > 0 and resident <= total:
+        resident_pct = round(resident * 100.0 / total, 4)
+    placement = None
+    if resident is not None and total is not None:
+        placement = "1gpu+ram" if resident < total else "1gpu"
+    elif any(
+        _integer(info.get(key))
+        for key in ("cpu_experts", "ram_slots", "ram_experts")
+    ):
+        placement = "1gpu+ram"
+    vram_gib = None
+    lines = raw.get("vram")
+    if isinstance(lines, str):
+        lines = [lines]
+    if not isinstance(lines, list):
+        lines = []
+    for line in lines:
+        if not isinstance(line, str):
+            continue
+        match = re.search(r"\bpool=([0-9,]+)", line)
+        if match:
+            vram_gib = round(int(match[1].replace(",", "")) / (1024**3), 4)
+            break
+    if vram_gib is None:
+        info_vram = _num(info.get("vram_gb"))
+        if info_vram is not None:
+            vram_gib = info_vram
+    return dict(
+        placement=placement,
+        placement_declared=placement,
+        vram_gib=vram_gib,
+        resident_pct=resident_pct,
+        resident_count=resident,
+        total_experts=total,
+    )
 
 
 def parse_q4opt(root):  # noqa: C901
@@ -569,6 +664,25 @@ def parse_q4opt(root):  # noqa: C901
                 continue
             raw_mode = str(doc.get("mode") or stem.rsplit("_", 1)[-1])
             mode = MODE_MAP.get(raw_mode.lower(), raw_mode.lower())
+            raw_name = (
+                "glm_s24.json"
+                if name.startswith("glm_s24_")
+                else "glm_xs.json"
+                if name.startswith("glm_xs_")
+                else "ds4_xs_v2.json"
+                if name.startswith("ds4_")
+                else "hy4.json"
+                if name.startswith("hy4_")
+                else None
+            )
+            raw_doc = None
+            raw_log = ""
+            if raw_name is not None and (bench / raw_name).is_file():
+                raw_doc, _ = _read_json(bench / raw_name)
+                log_path = bench.parent / "logs" / f"{Path(raw_name).stem}.engine.log"
+                if log_path.is_file():
+                    raw_log, _ = read(log_path, 2 * 1024 * 1024)
+            placement_info = _maya_placement(raw_doc, raw_log)
             add(
                 _summary_record(
                     doc,
@@ -581,6 +695,7 @@ def parse_q4opt(root):  # noqa: C901
                     source_group="competitor/glm-ds",
                     source_path=path.relative_to(root).as_posix(),
                     mtime=mtime,
+                    **placement_info,
                 ),
                 round((mtime or 0) * 1_000_000_000),
                 "competitor/glm-ds",

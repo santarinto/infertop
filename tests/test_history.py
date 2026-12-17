@@ -1815,12 +1815,12 @@ Ready! max_seq=8192 (BF16 KV)
         model_row = next(
             row
             for row in rows
-            if "".join(t for t, _ in row).startswith("Qwen4-35B-A3B-Cyber · sergiogmn fine-tune")
+            if "".join(t for t, _ in row).startswith("Qwen4-35B-A3B-Cyber · fine-tune")
         )
         flat_model = "".join(t for t, _ in model_row)
-        self.assertIn("arch qwen4_moe/qwen4exp", flat_model)
+        self.assertEqual(flat_model, "Qwen4-35B-A3B-Cyber · fine-tune")
         name_segment = next(seg for seg in model_row if seg[0] == "Qwen4-35B-A3B-Cyber")
-        desc_segment = next(seg for seg in model_row if "sergiogmn" in seg[0])
+        desc_segment = next(seg for seg in model_row if seg[0] == "fine-tune")
         self.assertEqual(name_segment[1], display.MODEL)
         self.assertEqual(desc_segment[1], display.DIM)
         self.assertNotEqual(name_segment[1], desc_segment[1])
@@ -1831,14 +1831,14 @@ Ready! max_seq=8192 (BF16 KV)
                 for row in rows
             )
         )
-        # At narrow width the model name stays intact and the description is ellipsized.
+        # At narrow width the model name stays intact and the layout fits.
         narrow_rows = display.history_lines(data, 100, summary_ple="iq4_nl")
         narrow_lines = ["".join(t for t, _ in row) for row in narrow_rows]
         max_width = max(len(line) for line in narrow_lines)
         self.assertLessEqual(max_width, 100)
         narrow_model = next(line for line in narrow_lines if line.startswith("Qwen4-35B-A3B-Cyber · "))
         self.assertTrue(narrow_model.startswith("Qwen4-35B-A3B-Cyber"))
-        self.assertIn("…", narrow_model)
+        self.assertIn("fine-tune", narrow_model)
         self.assertNotIn("? — help", narrow_lines)
         self.assertTrue(any("├─" in line or "└─" in line for line in narrow_lines))
 
@@ -2129,10 +2129,12 @@ Ready! max_seq=8192 (BF16 KV)
         self.assertEqual(quantmeta.recipe_author(unknown), "?")
         self.assertEqual(quantmeta.recipe_author(quantmeta.classify("ud-iq4_xs")), "UD/Unsloth")
         base_info = quantmeta.model_info("Qwen4-35B-A3B")
-        self.assertIn("MoE 35B/3B", base_info["description"])
+        self.assertEqual(base_info["description"], "base model")
+        self.assertIn("35B with 3B activated", base_info["source"])
         self.assertIn("Qwen/Qwen4-35B-A3B", base_info["source"])
         cyber_info = quantmeta.model_info("Qwen4-35B-A3B-Cyber")
-        self.assertIn("sergiogmn fine-tune on top of Qwen4-35B-A3B", cyber_info["description"])
+        self.assertEqual(cyber_info["description"], "fine-tune")
+        self.assertIn("sergiogmn", cyber_info["source"])
         self.assertIn("relation=finetune", cyber_info["source"])
         self.assertEqual(quantmeta.model_info("?")["description"], "? — model not identified from metadata")
         self.assertEqual(quantmeta.canonical_name("UD_IQ2XS"), "UD-IQ2_XS")
@@ -2187,7 +2189,7 @@ Ready! max_seq=8192 (BF16 KV)
         self.assertLess(ud_heading, ud_row)
         self.assertLess(ud_row, gsq_heading)
         self.assertLess(gsq_heading, gsq_row)
-        self.assertIn("Qwen base model (Alibaba), MoE 35B/3B active", "\n".join(lines))
+        self.assertIn("Qwen4-35B-A3B · base model", "\n".join(lines))
         self.assertIn("  base · Unsloth", "\n".join(lines))
         self.assertIn("  UD · Unsloth Dynamic", "\n".join(lines))
         self.assertIn("  GSQ-RCO · ISTA-DASLab", "\n".join(lines))
@@ -2253,7 +2255,9 @@ Ready! max_seq=8192 (BF16 KV)
             "START / NOW / Δ%",
             "llama.cpp / Strata / Maya",
             "★ (ASCII *) = reference row (profile reference quant, 1gpu, PANEL, current PLE)",
-            "+5%/−12% = relative to that reference for the same bucket and mode, hidden when narrow",
+            "COMPARISON = decode / prefill tok/s",
+            "decode prefers MTP/spec, else nospec; prefill is nospec",
+            "VRAM = experts in VRAM %",
             "PANEL = Spec-Bench panel (14 prompts, up to 128 new tokens, median over repeats, ratio-of-sums)",
             "≈ = different quant, approximate comparison",
             "? / h — help",
@@ -2289,13 +2293,10 @@ Ready! max_seq=8192 (BF16 KV)
         self.assertNotIn("CYBER/sergiogmn", text)
         self.assertNotIn("UD/Unsloth", text)
         self.assertNotIn("RECIPE/AUTHOR", text)
-        self.assertIn("Qwen4-35B-A3B · Qwen base model (Alibaba), MoE 35B/3B active", text)
-        self.assertIn(
-            "Qwen4-35B-A3B-Cyber · sergiogmn fine-tune on top of Qwen4-35B-A3B",
-            text,
-        )
+        self.assertIn("Qwen4-35B-A3B · base model", text)
+        self.assertIn("Qwen4-35B-A3B-Cyber · fine-tune", text)
         # Base model heading appears before the Cyber fine-tune heading.
-        self.assertLess(text.index("Qwen4-35B-A3B · Qwen base model"), text.index("Qwen4-35B-A3B-Cyber ·"))
+        self.assertLess(text.index("Qwen4-35B-A3B · base model"), text.index("Qwen4-35B-A3B-Cyber ·"))
 
     def test_summary_ple_isolation_columns_and_header(self):
         self.run_at("old-iq4", 1, [("1", 1010, 120.4, "ok")], ple="iq4_nl", prompt_len=2048)
@@ -3315,7 +3316,7 @@ class HistoryPolishTests(unittest.TestCase):
             display.palette()
         has_colors.assert_not_called()
 
-    def test_reference_star_relative_diffs_and_narrow_hiding(self):
+    def test_reference_star_without_relative_diffs(self):
         def point(
             quant,
             mode,
@@ -3430,29 +3431,17 @@ class HistoryPolishTests(unittest.TestCase):
             self.assertIn((token, theme.reference_bg_style(display.REFERENCE)), ref_row)
 
         other_panel = summary_line(lines, "UD-IQ2_XS", "PANEL")
-        self.assertGreaterEqual(other_panel.count("+10%"), 2)
-        self.assertGreaterEqual(other_panel.count("−10%"), 2)
-        for left, right in (("100.0", "110.0"), ("200.0", "180.0"), ("1000.0", "900.0"), ("2000.0", "2200.0")):
-            self.assertEqual(
-                ref_line.index(left) + len(left), other_panel.index(right) + len(right)
-            )
-        other_row = next(row for row in rows if "".join(text for text, _ in row) == other_panel)
-        relative_segments = [
-            segment for segment in other_row if segment[0].strip() in ("+10%", "−10%")
-        ]
-        self.assertTrue(relative_segments)
-        self.assertTrue(all(color == display.DIM for _, color in relative_segments))
+        self.assertNotIn("+10%", other_panel)
+        self.assertNotIn("−10%", other_panel)
+        self.assertIn("110.0", other_panel)
+        self.assertIn("180.0", other_panel)
+        self.assertNotIn("Baseline ", text)
 
         other_2k = summary_line(lines, "UD-IQ2_XS", "2K")
-        row_2k = next(row for row in rows if "".join(text for text, _ in row) == other_2k)
-        relative_2k = [
-            text.strip()
-            for text, _ in row_2k
-            if text.startswith(" ") and text.strip().endswith("%")
-        ]
-        self.assertEqual(sorted(relative_2k), ["+25%", "0%"])
+        self.assertNotIn("%", other_2k)
         self.assertNotIn("%", summary_line(lines, "UD-IQ2_XS", "4K"))
         self.assertNotIn("Q4_K_M", text)
+        self.assertFalse(any("+10%" in line or "−10%" in line for line in lines))
 
         with patch.dict(os.environ, {"INFERTOP_ASCII": "1"}):
             ascii_rows = display.history_lines({"summary": summary}, 223, summary_ple="iq4_nl")
@@ -3460,7 +3449,6 @@ class HistoryPolishTests(unittest.TestCase):
         ascii_text = "\n".join(ascii_lines)
         self.assertIn("PANEL *", summary_line(ascii_lines, "UD-IQ4_XS", "PANEL"))
         self.assertNotIn("★", ascii_text)
-        self.assertIn("-10%", summary_line(ascii_lines, "UD-IQ2_XS", "PANEL"))
         self.assertNotIn("−10%", ascii_text)
 
         narrow_rows = display.history_lines({"summary": summary}, 100, summary_ple="iq4_nl")
@@ -3471,7 +3459,7 @@ class HistoryPolishTests(unittest.TestCase):
 
         help_text = "\n".join("".join(text for text, _ in row) for row in display.help_lines(223))
         self.assertIn("★ (ASCII *) = reference row", help_text)
-        self.assertIn("+5%/−12% = relative to that reference", help_text)
+        self.assertNotIn("+5%/−12% = relative to that reference", help_text)
 
     def test_reference_palette_background_pairs_and_fallbacks(self):
         calls = {}

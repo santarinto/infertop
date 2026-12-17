@@ -1,6 +1,6 @@
 infertop · History · Summary   Protocol: legacy ·
 PLE: IQ4_NL · Filter: all quants
-Qwen4-35B-A3B-Cyber · sergiogmn fine-tune on top …
+Qwen4-35B-A3B-Cyber · fine-tune
   CYBER · sergiogmn
 CYBER-Q4_K_M · 1gpu
 ├─ PANEL ns —/88.0/—  df2 ·/·/·  pre ns 900.0

@@ -197,6 +197,38 @@ def build_tree(root):
             avg_accept_meanlen_est_mean=2.7203,
         ),
     )
+    write_json(
+        base / "competitor/glm-ds/bench/glm_s24.json",
+        {
+            "info": {"experts": 12096, "vram_slots": 2193, "ram_slots": 11701, "vram_gb": "14.6"},
+            "vram": ["VRAM dev=0 pool=15709122000 slots=2193"],
+        },
+    )
+    (base / "competitor/glm-ds/logs").mkdir(parents=True, exist_ok=True)
+    (base / "competitor/glm-ds/logs/glm_s24.engine.log").write_text(
+        "glm fast: CUDA0 tiers warm: 12384 experts (88.7 GB)\n"
+    )
+    write_json(
+        base / "competitor/glm-ds/bench/glm_xs.json",
+        {
+            "info": {"experts": 12096, "vram_slots": 2881, "ram_slots": 11373, "vram_gb": "14.6"},
+            "vram": ["VRAM dev=0 pool=15703674400 slots=2881"],
+        },
+    )
+    write_json(
+        base / "competitor/glm-ds/bench/ds4_xs_v2.json",
+        {
+            "info": {"expert_slots": 890, "cpu_experts": 14470, "ram_experts": 14470},
+            "vram": ["VRAM dev=0 pool=6631649280 slots=930"],
+        },
+    )
+    write_json(
+        base / "competitor/glm-ds/bench/hy4.json",
+        {
+            "info": {"experts": 20992, "vram_slots": 2091, "expert_slots": 2091},
+            "vram": ["VRAM dev=0 pool=4627861504 slots=2091"],
+        },
+    )
     write_json(base / "llama-fresh/bench/summary_nomtp.json", summary_doc("nomtp", decode=77.097, prefill=1372.471))
     write_json(
         base / "llama-fresh/bench/summary_mtp.json",
@@ -288,6 +320,20 @@ class Q4optTests(unittest.TestCase):
         hy4 = records[("Maya", "HY4-Flash", "IQ2_S", "mtp")]
         self.assertTrue(hy4["reduced"])
         self.assertEqual(hy4["avg_accept"], 2.7203)
+        self.assertEqual(hy4["placement"], "1gpu+ram")
+        self.assertAlmostEqual(hy4["resident_pct"], 2091 / 20992 * 100, places=2)
+        self.assertAlmostEqual(hy4["resident_count"], 2091)
+        self.assertAlmostEqual(hy4["total_experts"], 20992)
+        self.assertAlmostEqual(hy4["vram_gib"], 4627861504 / 1024**3, places=2)
+        self.assertEqual(glm["placement"], "1gpu+ram")
+        self.assertAlmostEqual(glm["resident_pct"], 2193 / 12384 * 100, places=2)
+        self.assertAlmostEqual(glm["vram_gib"], 15709122000 / 1024**3, places=2)
+        ds4 = records[("Maya", "DeepSeek-V4.1-Flash", "IQ1_S", "nospec")]
+        self.assertEqual(ds4["placement"], "1gpu+ram")
+        self.assertAlmostEqual(ds4["resident_pct"], 890 / 15360 * 100, places=2)
+        self.assertEqual(ds4["resident_count"], 890)
+        self.assertEqual(ds4["total_experts"], 15360)
+        self.assertAlmostEqual(ds4["vram_gib"], 6631649280 / 1024**3, places=2)
         self.assertAlmostEqual(records[("llama.cpp", "Qwen4-35B-A3B", "UD-IQ4_XS", "nospec")]["decode_tps"], 77.097)
 
     def test_import_is_idempotent_and_history_ignores_q4opt_rows(self):
@@ -372,15 +418,58 @@ class Q4optTests(unittest.TestCase):
         )
         self.assertIn("Protocol: panel-engine_rc5-v1", text)
         self.assertIn("VRAM", text)
-        self.assertIn("96.8 mtp", text)
-        self.assertIn("74.4 ns", text)
-        self.assertIn("37.3 ns", text)
+        self.assertIn("96.8 / 1082", text)
+        self.assertIn("74.4 / 1263", text)
+        self.assertIn("32.5 / 234.9", text)
+        for old_marker in ("96.8 mtp", "74.4 ns", "37.3 ns", "37.3"):
+            self.assertNotIn(old_marker, text)
         self.assertNotIn("99.0", text)
         for model in ("DeepSeek-V4.1-Flash", "GLM-5.3-Flash", "HY4-Flash"):
             self.assertIn(model, text)
         self.assertIn("IQ1_S ~", text)
         row = next(line for line in text.splitlines() if line.startswith("UD-IQ2_XS"))
         self.assertNotIn("37.3", row)
+        # Panel rows have START=NOW and Δ=0.0%.
+        self.assertNotIn("—", row)
+        self.assertGreaterEqual(row.count("106.0"), 2)
+        self.assertGreaterEqual(row.count("194.0"), 2)
+        self.assertIn("0.0%", row)
+        # Hierarchy: model line with short caption, family line, then quants.
+        self.assertIn("Qwen4-35B-A3B · base model", text)
+        self.assertIn("Qwen4-35B-A3B-Cyber · fine-tune", text)
+        self.assertIn("DeepSeek-V4.1-Flash · via Maya", text)
+        self.assertIn("GLM-5.3-Flash · via Maya", text)
+        self.assertIn("HY4-Flash · via Maya", text)
+        for family in (
+            "  base · Unsloth",
+            "  UD · Unsloth Dynamic",
+            "  CYBER · sergiogmn",
+            "  Maya · Maya-XS-v2",
+            "  Maya · Maya-S24",
+            "  Maya · Maya-S",
+        ):
+            self.assertIn(family, text)
+        # Base-model placeholders with dashes in all cells.
+        lines = text.splitlines()
+        for quant in ("Q4_K_M", "Q8_0"):
+            placeholder = next(line for line in lines if line.startswith(quant + " "))
+            cells = [cell.strip() for cell in placeholder.split("│")]
+            self.assertEqual(len(cells), len(row.split("│")))
+            self.assertTrue(all(set(cell) <= {"—", " "} for cell in cells[1:]))
+            self.assertLess(lines.index(placeholder), lines.index(row))
+        # Maya rows carry 1gpu+ram placement, expert residency % and VRAM GiB.
+        ds4_row = next(line for line in lines if line.startswith("IQ1_S ~"))
+        self.assertIn("1gpu+ram", ds4_row)
+        self.assertIn("5.8%", ds4_row)
+        self.assertIn("6.2", ds4_row)
+        hy4_row = next(line for line in lines if line.startswith("IQ2_S ~"))
+        self.assertIn("1gpu+ram", hy4_row)
+        self.assertIn("10.0%", hy4_row)
+        self.assertIn("4.3", hy4_row)
+        glm_row = next(line for line in lines if line.startswith("IQ2_XXS_S"))
+        self.assertIn("1gpu+ram", glm_row)
+        self.assertIn("17.7%", glm_row)
+        self.assertIn("14.6", glm_row)
         for ple in ("iq4_nl", "bf16", "all"):
             filtered = "\n".join(
                 "".join(t for t, _ in line)

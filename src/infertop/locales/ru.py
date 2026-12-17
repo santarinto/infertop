@@ -131,12 +131,14 @@ CATALOG: dict[str, str] = {
         "будущие реальные длинные промпты ~2048/~4096/~32768 (32 новых токена); "
         "control 2048×32 матрицы — синтетика, в сводку не входит и виден в detailed (v)"
     ),
-    "START / NOW / Δ% = first and last other comparable run and now/start − 1; — = one run": (
-        "СТАРТ / СЕЙЧАС / Δ% = первый и последний другой сопоставимый прогон и сейчас/старт − 1; — = один прогон"
+    "START / NOW / Δ% = first and last comparable run of the same protocol and now/start − 1; panel rows with one run show START=NOW and 0.0%; — = one run; protocols are never mixed in one Δ (t switches protocol, default panel-engine_rc5-v1)": (  # noqa: E501
+        "СТАРТ / СЕЙЧАС / Δ% = первый и последний сопоставимый прогон одного протокола и сейчас/старт − 1; "
+        "панельные строки с одним прогоном показывают СТАРТ=СЕЙЧАС и 0.0%; — = один прогон; "
+        "протоколы не смешиваются в одном Δ (t переключает протокол, по умолчанию panel-engine_rc5-v1)"
     ),
-    "COMPARISON = decode tok/s of llama.cpp / Strata / Maya engines for the same bucket/PANEL and quant; currently only llama.cpp is filled from real history": (  # noqa: E501
-        "СРАВНЕНИЕ = decode tok/s движков llama.cpp / Strata / Maya по тому же бакету/PANEL и кванту; "
-        "сейчас заполняется только llama.cpp из реальной истории"
+    "COMPARISON = decode / prefill tok/s of llama.cpp / Strata / Maya for the same bucket/PANEL and quant; decode prefers MTP/spec, else nospec; prefill is nospec; · = no measurement; ~ = reduced protocol": (  # noqa: E501
+        "СРАВНЕНИЕ = decode / prefill tok/s движков llama.cpp / Strata / Maya по тому же бакету/PANEL и кванту; "
+        "decode берёт MTP/spec, если есть, иначе nospec; prefill — nospec; · = замера нет; ~ = сокращённый протокол"
     ),
     "· = no measurement; — = one comparable run / no Δ; ≈ = different quant, approximate comparison; ? = unknown; mixed = mixed placement; … = running has not measured yet": (  # noqa: E501
         "· = замера нет; — = один сопоставимый прогон / нет Δ; ≈ = другой квант, сравнение приблизительное; "
@@ -167,16 +169,16 @@ CATALOG: dict[str, str] = {
     "PANEL = Spec-Bench panel (14 prompts, up to 128 new tokens, median over repeats, ratio-of-sums)": (
         "PANEL = Spec-Bench панель (14 промптов, до 128 новых токенов, медиана по повторам, ratio-of-sums)"
     ),
-    "★ (ASCII *) = reference row (profile reference quant, 1gpu, PANEL, current PLE); +5%/−12% = relative to that reference for the same bucket and mode, hidden when narrow": (  # noqa: E501
-        "★ (ASCII *) = строка эталона (квант профиля, 1gpu, PANEL, текущий PLE); "
-        "+5%/−12% = разница к эталону для того же bucket и режима, скрывается на узком окне"
+    "★ (ASCII *) = reference row (profile reference quant, 1gpu, PANEL, current PLE)": (
+        "★ (ASCII *) = строка эталона (квант профиля, 1gpu, PANEL, текущий PLE)"
     ),
-    "Qwen base model (Alibaba), MoE 35B/3B active, arch qwen4_moe/qwen4exp": (
-        "база Qwen (Alibaba), MoE 35B/3B активных, arch qwen4_moe/qwen4exp"
+    "VRAM = experts in VRAM % · expert VRAM GiB where recorded; ~ = reduced protocol (warmup 1 + measured 1 round)": (
+        "VRAM = эксперты в VRAM % · VRAM экспертов в GiB, где записано; "
+        "~ = сокращённый протокол (прогрев 1 + 1 замерный круг)"
     ),
-    "sergiogmn fine-tune on top of Qwen4-35B-A3B (LoRA/abliterated), arch qwen4_moe/qwen4exp": (
-        "файнтюн sergiogmn поверх Qwen4-35B-A3B (LoRA/abliterated), arch qwen4_moe/qwen4exp"
-    ),
+    "base model": "базовая модель",
+    "fine-tune": "файнтюн",
+    "via Maya": "через Maya",
     "? — model not identified from metadata": "? — модель не определена по метаданным",
     "no match in GGUF/HF metadata": "нет совпадения в GGUF/HF метаданных",
     "engine ready, waiting for the first prompt": "движок готов, ждёт первый промпт",

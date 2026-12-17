@@ -49,7 +49,6 @@ from infertop.render.common import (
     reference_bg_style,
     reference_mark,
     segment_width,
-    unicode_terminal,
     val,
     wrap_item,
     wrapped,
@@ -860,78 +859,6 @@ def _reference_quant_key():
     return quantmeta.quant_key(quant) if isinstance(quant, str) and quant else None
 
 
-def _row_decode_value(row, mode):
-    if not row or row.get("synthetic"):
-        return None
-    stats = row.get(mode)
-    if not isinstance(stats, dict) or stats.get("mixed") or stats.get("pending"):
-        return None
-    return stats.get("now")
-
-
-def _row_prefill_value(row, mode):
-    if not row or row.get("synthetic"):
-        return None
-    if (row.get("prefill_pending") or {}).get(mode):
-        return None
-    return (row.get("prefill") or {}).get(mode)
-
-
-def _format_relative(pct):
-    rounded = round(pct)
-    if rounded == 0:
-        return "0%"
-    text = f"{rounded:+d}%"
-    return text.replace("-", "−") if unicode_terminal() else text
-
-
-def _relative_diffs(row, reference_row):
-    if not row or not reference_row:
-        return {}
-    if row.get("synthetic") or reference_row.get("synthetic"):
-        return {}
-    diffs = {}
-    for metric, getter in (("decode", _row_decode_value), ("prefill", _row_prefill_value)):
-        for mode in ("nospec", "dflash2"):
-            value = getter(row, mode)
-            reference = getter(reference_row, mode)
-            if value is None or reference is None or value <= 0 or reference <= 0:
-                continue
-            diffs[(metric, mode)] = _format_relative((value / reference - 1) * 100)
-    return diffs
-
-
-def _with_relative(cell, diff, show_diffs):
-    if not show_diffs or diff is None:
-        return cell
-    return [*cell, (f" {diff}", DIM)]
-
-
-SPLIT_COLUMNS = (
-    (("decode", "nospec"), 1),
-    (("decode", "dflash2"), 4),
-    (("prefill", "nospec"), 6),
-    (("prefill", "dflash2"), 7),
-)
-
-
-def _split_cell(cell, diff, show_diffs, value_width, pct_width):
-    """Right-align a value and reserve a fixed-width percentage subfield."""
-    if not show_diffs or pct_width <= 0:
-        return cell
-    width = segment_width(cell)
-    pad = max(0, value_width - width)
-    segments = []
-    if pad:
-        color = cell[0][1] if cell else WHITE
-        segments.append((" " * pad, color))
-    segments.extend(cell)
-    text = diff or ""
-    pct = " " * max(0, pct_width - len(text)) + text
-    segments.append((" " + pct, DIM))
-    return segments
-
-
 def _bucket_cell(bucket, reference=False):
     segments = bucket_segments(bucket)
     if reference:
@@ -1056,7 +983,14 @@ def _summary_entities(data, ple, base_only, protocol=None):
                 ples=set(entity.get("ples") or []),
                 placements=set(),
                 reduced=bool(entity.get("reduced")),
+                pack=entity.get("pack"),
+                placeholder=bool(entity.get("placeholder")),
             )
+        if entity.get("pack") and not grouped_grid[grid_key].get("pack"):
+            grouped_grid[grid_key]["pack"] = entity.get("pack")
+        grouped_grid[grid_key]["placeholder"] = grouped_grid[grid_key].get("placeholder") or bool(
+            entity.get("placeholder")
+        )
         if entity.get("placement") not in (None, "mixed"):
             grouped_grid[grid_key]["placements"].add(entity.get("placement"))
         grouped_grid[grid_key]["ples"].update(entity.get("ples") or [])
@@ -1145,6 +1079,8 @@ def _summary_entities(data, ple, base_only, protocol=None):
                     has_data=any(bucket_row is not None for bucket_row in buckets.values()),
                     reduced=reduced,
                     main_engine=main_engine,
+                    pack=entity.get("pack"),
+                    placeholder=bool(entity.get("placeholder")),
                 )
             )
     ple_rank = {value: index for index, value in enumerate(HISTORY_PLES)}
@@ -1200,13 +1136,14 @@ HELP_SECTIONS = (
             "future real long prompts ~2048/~4096/~32768 (32 new tokens); "
             "control 2048×32 of the matrix is synthetic, not in summary and shown in detailed (v)",
             "START / NOW / Δ% = first and last comparable run of the same protocol and now/start − 1; "
-            "— = one run; protocols are never mixed in one Δ (t switches protocol, default panel-engine_rc5-v1)",
-            "COMPARISON = decode tok/s of llama.cpp / Strata / Maya engines for the same bucket/PANEL and quant; "
-            "llama.cpp prefers MTP (marked mtp), else nospec (ns); q4opt Maya rows are marked with mode",
+            "panel rows with one run show START=NOW and 0.0%; — = one run; protocols are never mixed in one Δ "
+            "(t switches protocol, default panel-engine_rc5-v1)",
+            "COMPARISON = decode / prefill tok/s of llama.cpp / Strata / Maya for the same bucket/PANEL and quant; "
+            "decode prefers MTP/spec, else nospec; prefill is nospec; · = no measurement; ~ = reduced protocol",
             "PANEL = Spec-Bench panel (14 prompts, up to 128 new tokens, median over repeats, ratio-of-sums)",
-            "VRAM = model/context residency in GiB where recorded; ~ = reduced protocol (warmup 1 + measured 1 round)",
-            "★ (ASCII *) = reference row (profile reference quant, 1gpu, PANEL, current PLE); "
-            "+5%/−12% = relative to that reference for the same bucket and mode, hidden when narrow",
+            "VRAM = experts in VRAM % · expert VRAM GiB where recorded; "
+            "~ = reduced protocol (warmup 1 + measured 1 round)",
+            "★ (ASCII *) = reference row (profile reference quant, 1gpu, PANEL, current PLE)",
             "· = no measurement; — = one comparable run / no Δ; ≈ = different quant, approximate comparison; "
             "? = unknown; mixed = mixed placement; … = running has not measured yet",
             "Summary uses real Spec-Bench measurements only; synthetic stays in detailed mode (v); "
@@ -1256,13 +1193,22 @@ def _summary_intro(width, base_only, entities, ple_label, glossary=True, protoco
     return out
 
 
+def _summary_vram_cell(pct, vram):
+    parts = []
+    if pct is not None:
+        parts.append(f"{pct:.1f}%")
+    if vram is not None:
+        parts.append(f"{vram:.1f}")
+    if not parts:
+        return [("·", DIM)]
+    return [(" · ".join(parts), WHITE)]
+
+
 def _summary_vertical_items(
     entity,
     show_ple,
     engine_index,
     *,
-    show_diffs=False,
-    diffs_by_bucket=None,
     reference=False,
     buckets=None,
     show_vram=False,
@@ -1281,34 +1227,37 @@ def _summary_vertical_items(
     tags = []
     if show_ple:
         tags.append(entity["ple"].upper())
-    tags.append(val(entity.get("placement")))
+    placement_tag = val(entity.get("placement"))
+    if entity.get("placeholder"):
+        placement_tag = "—"
+    tags.append(placement_tag)
     quant.append((f" · {' · '.join(tags)}", DIM))
     items = [quant]
     if not entity.get("has_data"):
+        dash = "—" if entity.get("placeholder") else "·"
         segments = [
-            ("  · ", DIM),
+            (f"  {dash} ", DIM),
             ("ns ", DIM),
-            ("·/·/·", DIM),
+            (f"{dash}/{dash}/{dash}", DIM),
             ("  df2 ", DIM),
-            ("·/·/·", DIM),
+            (f"{dash}/{dash}/{dash}", DIM),
             ("  pre ns ", DIM),
-            ("·", DIM),
+            (dash, DIM),
             ("  pre df2 ", DIM),
-            ("·", DIM),
+            (dash, DIM),
             ("  acc df2 ", DIM),
-            ("·", DIM),
+            (dash, DIM),
         ]
+        if show_vram:
+            segments.extend([("  vram ", DIM), (dash, DIM)])
         for engine in SUMMARY_ENGINES:
-            segments.extend([(f"  {engine} ", DIM), ("·", DIM)])
+            segments.extend([(f"  {engine} ", DIM), (dash, DIM)])
         items.append(segments)
         return items
     for bucket_index, bucket in enumerate(buckets):
         row = entity["buckets"].get(bucket)
-        diffs = (diffs_by_bucket or {}).get(bucket, {})
         ns_start, ns_now, ns_delta = _summary_decode_cells((row or {}).get("nospec"))
         df_start, df_now, df_delta = _summary_decode_cells((row or {}).get("dflash2"))
-        ns_now = _with_relative(ns_now, diffs.get(("decode", "nospec")), show_diffs)
-        df_now = _with_relative(df_now, diffs.get(("decode", "dflash2")), show_diffs)
         branch = branch_text(last=bucket_index == len(buckets) - 1) if len(buckets) > 1 else " "
         bucket_segs = _bucket_cell(bucket, reference=reference and bucket == "PANEL" and row is not None)
         segments = [(branch, BRANCH), (" ", TITLE), *bucket_segs, (" ", TITLE), ("ns ", DIM)]
@@ -1322,33 +1271,21 @@ def _summary_vertical_items(
                 segments.append(("/", DIM))
             segments.extend(cell)
         segments.append(("  pre ns ", DIM))
-        segments.extend(
-            _with_relative(
-                _summary_metric_cell(row, "prefill", "{:.1f}", "nospec"),
-                diffs.get(("prefill", "nospec")),
-                show_diffs,
-            )
-        )
+        segments.extend(_summary_metric_cell(row, "prefill", "{:.1f}", "nospec"))
         segments.append(("  pre df2 ", DIM))
-        segments.extend(
-            _with_relative(
-                _summary_metric_cell(row, "prefill", "{:.1f}", "dflash2"),
-                diffs.get(("prefill", "dflash2")),
-                show_diffs,
-            )
-        )
+        segments.extend(_summary_metric_cell(row, "prefill", "{:.1f}", "dflash2"))
         segments.append(("  acc df2 ", DIM))
         segments.extend(_summary_metric_cell(row, "accept", "{:.3f}", "dflash2"))
         if show_vram:
             segments.append(("  vram ", DIM))
-            vram = (row or {}).get("vram_gib")
-            segments.append((f"{vram:.1f}" if vram is not None else "·", WHITE if vram is not None else DIM))
+            segments.extend(
+                _summary_vram_cell((row or {}).get("resident_pct"), (row or {}).get("vram_gib"))
+            )
         for engine in SUMMARY_ENGINES:
             segments.append((f"  {engine} ", DIM))
             segments.extend(_summary_engine_cell(engine, entity, bucket, engine_index))
         items.append(segments)
     return items
-
 
 def _summary_engine_index(engines):
     exact: dict[Any, Any] = {}
@@ -1364,8 +1301,23 @@ def _summary_engine_index(engines):
     return exact, approx
 
 
-def _engine_marker(mode):
-    return {"nospec": "ns", "mtp": "mtp", "spec": "spec", "dflash2": "df2"}.get(str(mode or ""), "")
+def _engine_metric_text(value, *, prefill=False):
+    if value is None:
+        return "·"
+    if prefill and value >= 1000:
+        return f"{value:.0f}"
+    return f"{value:.1f}"
+
+
+def _summary_engine_text(entry):
+    decode = entry.get("decode")
+    prefill = entry.get("prefill")
+    if decode is None and prefill is None:
+        return "·"
+    text = f"{_engine_metric_text(decode)} / {_engine_metric_text(prefill, prefill=True)}"
+    if entry.get("reduced"):
+        text += "~"
+    return text
 
 
 def _summary_engine_cell(engine, entity, bucket, engine_index):
@@ -1376,17 +1328,15 @@ def _summary_engine_cell(engine, entity, bucket, engine_index):
     quant_key = val(entity.get("quant_key"))
     entry = exact.get((engine, model, quant_key, val(bucket)))
     if entry is not None:
-        marker = _engine_marker(entry.get("mode"))
-        suffix = (f" {marker}" if marker else "") + ("~" if entry.get("reduced") else "")
-        return [(f"{entry['decode']:.1f}{suffix}", WHITE)]
+        return [(_summary_engine_text(entry), WHITE)]
     candidates = approx.get((engine, model, val(bucket)), {})
     if len(candidates) == 1:
         entry = next(iter(candidates.values()))
-        marker = _engine_marker(entry.get("mode"))
-        suffix = (f" {marker}" if marker else "") + ("~" if entry.get("reduced") else "")
-        return [(f"≈{entry['decode']:.1f}{suffix}", DOWN)]
+        text = _summary_engine_text(entry)
+        if text == "·":
+            return [("·", DIM)]
+        return [(f"≈{text}", DOWN)]
     return [("·", DIM)]
-
 
 def _summary_placement_cell(placement, dim=False):
     text = val(placement)
@@ -1407,21 +1357,25 @@ def _summary_grid_row(
     *,
     placeholder=False,
     quant_cell=None,
-    show_diffs=False,
-    diffs=None,
     reference=False,
-    value_widths=None,
-    pct_widths=None,
 ):
     cells = [quant_cell if quant_cell is not None else quant_segments(entity.get("quant"))]
     if show_ple:
         ple_text = entity["ple"].upper() if entity.get("ple") not in (None, "?") else "—"
         cells.append([(ple_text, WHITE)])
+    dash_placeholder = bool(entity.get("placeholder"))
     if placeholder:
-        cells.append(_summary_placement_cell(entity.get("placement"), dim=True))
-        cells.append([("·", DIM)])
+        dash = "—" if dash_placeholder else "·"
+        if dash_placeholder:
+            cells.append([(dash, DIM)])
+        else:
+            cells.append(_summary_placement_cell(entity.get("placement"), dim=True))
+        cells.append([(dash, DIM)])
         if show_vram:
-            cells.append([("·", DIM)])
+            cells.append([(dash, DIM)])
+        if dash_placeholder:
+            cells.extend([[(dash, DIM)] for _ in range(9 + len(SUMMARY_ENGINES))])
+            return cells
     else:
         placement = (
             "mixed"
@@ -1431,53 +1385,41 @@ def _summary_grid_row(
         cells.append(_summary_placement_cell(placement))
         cells.append(_bucket_cell(bucket, reference=reference))
         if show_vram:
-            vram = row.get("vram_gib") if row is not None else None
-            cells.append([(f"{vram:.1f}", WHITE)] if vram is not None else [("·", DIM)])
-    diffs = diffs or {}
-    value_widths = value_widths or {}
-    pct_widths = pct_widths or {}
+            cells.append(
+                _summary_vram_cell(
+                    row.get("resident_pct") if row is not None else None,
+                    row.get("vram_gib") if row is not None else None,
+                )
+            )
     ns_start, ns_now, ns_delta = _summary_decode_cells((row or {}).get("nospec"))
     df_start, df_now, df_delta = _summary_decode_cells((row or {}).get("dflash2"))
-    ns_now = _split_cell(
-        ns_now,
-        diffs.get(("decode", "nospec")),
-        show_diffs,
-        value_widths.get(("decode", "nospec"), 0),
-        pct_widths.get(("decode", "nospec"), 0),
-    )
-    df_now = _split_cell(
-        df_now,
-        diffs.get(("decode", "dflash2")),
-        show_diffs,
-        value_widths.get(("decode", "dflash2"), 0),
-        pct_widths.get(("decode", "dflash2"), 0),
-    )
     cells.extend([ns_start, ns_now, ns_delta, df_start, df_now, df_delta])
-    prefill_ns = _summary_metric_cell(row, "prefill", "{:.1f}", "nospec")
-    cells.append(
-        _split_cell(
-            prefill_ns,
-            diffs.get(("prefill", "nospec")),
-            show_diffs,
-            value_widths.get(("prefill", "nospec"), 0),
-            pct_widths.get(("prefill", "nospec"), 0),
-        )
-    )
-    prefill_df2 = _summary_metric_cell(row, "prefill", "{:.1f}", "dflash2")
-    cells.append(
-        _split_cell(
-            prefill_df2,
-            diffs.get(("prefill", "dflash2")),
-            show_diffs,
-            value_widths.get(("prefill", "dflash2"), 0),
-            pct_widths.get(("prefill", "dflash2"), 0),
-        )
-    )
+    cells.append(_summary_metric_cell(row, "prefill", "{:.1f}", "nospec"))
+    cells.append(_summary_metric_cell(row, "prefill", "{:.1f}", "dflash2"))
     cells.append(_summary_metric_cell(row, "accept", "{:.3f}", "dflash2"))
     engine_bucket = "·" if placeholder else bucket
     cells.extend(_summary_engine_cell(engine, entity, engine_bucket, engine_index) for engine in SUMMARY_ENGINES)
     return cells
 
+
+def _maya_pack_map(entities):
+    packs: dict[str, set[str]] = {}
+    for entity in entities:
+        if val(entity.get("recipe")) != "Maya":
+            continue
+        pack = val(entity.get("pack"))
+        if pack:
+            packs.setdefault(val(entity.get("model")), set()).add(pack)
+    return {model: " / ".join(sorted(values)) for model, values in packs.items()}
+
+
+def _summary_family_heading(entity, maya_packs):
+    recipe = val(entity.get("recipe"))
+    if recipe == "Maya":
+        packs = maya_packs.get(val(entity.get("model")))
+        if packs:
+            return f"Maya · {packs}"
+    return quantmeta.recipe_heading(recipe, entity.get("author"))
 
 
 def summary_lines(
@@ -1530,7 +1472,10 @@ def summary_lines(
     if not entities:
         return out
     engine_index = _summary_engine_index(view.get("engines") or [])
-    show_vram = any(row.get("vram_gib") is not None for row in view.get("rows") or [])
+    show_vram = any(
+        row.get("vram_gib") is not None or row.get("resident_pct") is not None
+        for row in view.get("rows") or []
+    )
     header = ["QUANT"]
     if show_ple:
         header.append("PLE")
@@ -1550,24 +1495,13 @@ def summary_lines(
         *SUMMARY_ENGINES,
     ]
     render_buckets = (SUMMARY_PANEL_BUCKET,) if panel_protocol else SUMMARY_FIXED_BUCKETS
-    reference_key = _reference_quant_key()
     reference_entities = _reference_entities(entities, "?" if panel_protocol else ple)
+    maya_packs = _maya_pack_map(entities)
 
     def is_reference(entity):
         return reference_entities.get(entity.get("ple")) is entity
 
-    def entity_diffs(entity, bucket):
-        if reference_key is None or entity.get("quant_key") == reference_key:
-            return {}
-        reference = reference_entities.get(entity.get("ple"))
-        if reference is None:
-            return {}
-        return _relative_diffs(
-            (entity.get("buckets") or {}).get(bucket),
-            (reference.get("buckets") or {}).get(bucket),
-        )
-
-    def build_horizontal(show_diffs, value_widths=None, pct_widths=None):
+    def build_horizontal():
         entity_groups = []
         table_rows = []
         for entity in entities:
@@ -1595,11 +1529,7 @@ def summary_lines(
                         engine_index,
                         entity_placement,
                         quant_cell=quant_cell,
-                        show_diffs=show_diffs,
-                        diffs=entity_diffs(entity, bucket),
                         reference=reference_row,
-                        value_widths=value_widths,
-                        pct_widths=pct_widths,
                     )
                     entity_rows.append(cells)
                     table_rows.append(cells)
@@ -1644,27 +1574,8 @@ def summary_lines(
         need = sum(widths) + 2 * (len(widths) - 1) + len(boundaries)
         return dict(widths=widths, first_numeric=first_numeric, starts=starts, boundaries=boundaries, need=need)
 
-    first_numeric = len(header) - (9 + len(SUMMARY_ENGINES))
-    base_groups, base_rows = build_horizontal(False)
-    value_widths = {
-        key: max((segment_width(row[first_numeric + offset]) for row in base_rows), default=0)
-        for key, offset in SPLIT_COLUMNS
-    }
-    pct_widths: dict[Any, int] = {}
-    for entity in entities:
-        if not entity.get("has_data"):
-            continue
-        for bucket in render_buckets:
-            diffs = entity_diffs(entity, bucket)
-            for key, _offset in SPLIT_COLUMNS:
-                diff = diffs.get(key)
-                if diff:
-                    pct_widths[key] = max(pct_widths.get(key, 0), len(diff))
-    entity_groups, table_rows = build_horizontal(True, value_widths, pct_widths)
+    entity_groups, table_rows = build_horizontal()
     layout = table_layout(table_rows)
-    if width < layout["need"]:
-        entity_groups, table_rows = base_groups, base_rows
-        layout = table_layout(table_rows)
     if width >= layout["need"]:
         widths = layout["widths"]
         first_numeric = layout["first_numeric"]
@@ -1690,11 +1601,10 @@ def summary_lines(
                 out.append(model_heading_segments(model, description, width))
                 previous_model = model
                 previous_recipe = None
-            recipe_key = val(entity.get("recipe"))
-            if recipe_key != previous_recipe:
-                heading = quantmeta.recipe_heading(recipe_key, entity.get("author"))
+            heading = _summary_family_heading(entity, maya_packs)
+            if heading != previous_recipe:
                 out += _wrapped_rows(f"  {heading}", width, MODIFIER)
-                previous_recipe = recipe_key
+                previous_recipe = heading
             reference_entity = is_reference(entity)
             has_panel_row = entity.get("has_data") and entity["buckets"].get("PANEL") is not None
             for row_index, cells in enumerate(entity_rows):
@@ -1706,26 +1616,17 @@ def summary_lines(
                         line.append((" " * missing, reference_bg_style(WHITE)))
                 out.append(line)
     else:
-        def vertical_prepare(show_diffs):
-            prepared = []
-            for entity in entities:
-                diffs = {bucket: entity_diffs(entity, bucket) for bucket in render_buckets}
-                items = _summary_vertical_items(
-                    entity,
-                    show_ple,
-                    engine_index,
-                    show_diffs=show_diffs,
-                    diffs_by_bucket=diffs,
-                    reference=is_reference(entity),
-                    buckets=render_buckets,
-                    show_vram=show_vram,
-                )
-                prepared.append((entity, items))
-            return prepared
-
-        prepared = vertical_prepare(True)
-        if any(segment_width(item) > width for _, items in prepared for item in items):
-            prepared = vertical_prepare(False)
+        prepared = []
+        for entity in entities:
+            items = _summary_vertical_items(
+                entity,
+                show_ple,
+                engine_index,
+                reference=is_reference(entity),
+                buckets=render_buckets,
+                show_vram=show_vram,
+            )
+            prepared.append((entity, items))
         previous_model = None
         previous_recipe = None
         for entity, items in prepared:
@@ -1735,11 +1636,10 @@ def summary_lines(
                 out.append(model_heading_segments(model, description, width))
                 previous_model = model
                 previous_recipe = None
-            recipe_key = val(entity.get("recipe"))
-            if recipe_key != previous_recipe:
-                heading = quantmeta.recipe_heading(recipe_key, entity.get("author"))
+            heading = _summary_family_heading(entity, maya_packs)
+            if heading != previous_recipe:
                 out += _wrapped_rows(f"  {heading}", width, MODIFIER)
-                previous_recipe = recipe_key
+                previous_recipe = heading
             reference_entity = is_reference(entity)
             has_data = entity.get("has_data")
             for item_index, item in enumerate(items):

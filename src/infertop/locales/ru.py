@@ -58,6 +58,7 @@ CATALOG: dict[str, str] = {
     "Sort": "Сортировка",
     "Help": "Справка",
     "View": "Вид",
+    "Protocol": "Протокол",
     "Pages": "Страницы",
     "Base": "База",
     "Prompt": "Промпт",

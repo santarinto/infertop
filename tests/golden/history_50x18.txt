@@ -1,5 +1,5 @@
-infertop · History · Summary   PLE: IQ4_NL ·
-Filter: all quants
+infertop · History · Summary   Protocol: legacy ·
+PLE: IQ4_NL · Filter: all quants
 Qwen4-35B-A3B-Cyber · sergiogmn fine-tune on top …
   CYBER · sergiogmn
 CYBER-Q4_K_M · 1gpu
@@ -15,4 +15,4 @@ acc df2 ·  llama.cpp ·  Strata ·  Maya ·
 
 
 
-? Help  v View  e PLE  b Base  1..6 Pages   50x18
+? Help  v View  t Protocol  e PLE  b Base   50x18

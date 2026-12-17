@@ -4,6 +4,7 @@ import json
 import logging
 import math
 import re
+import sqlite3
 from collections import defaultdict
 from pathlib import Path
 from statistics import median
@@ -436,6 +437,87 @@ SUMMARY_PANEL_BUCKET = "PANEL"
 SUMMARY_PANEL_MAX_NEW = 128
 SUMMARY_PLACEMENTS = ("1gpu", "1gpu+ram", "?")
 SUMMARY_ENGINES = ("llama.cpp", "Strata", "Maya")
+PANEL_PROTOCOL = "panel-engine_rc5-v1"
+LEGACY_PROTOCOL = "legacy"
+
+
+def _summary_protocol(protocol, *, q4opt_record=False):
+    if q4opt_record:
+        return PANEL_PROTOCOL
+    return LEGACY_PROTOCOL
+
+
+def _q4opt_qwen4_model(record):
+    quant = record.get("quant")
+    meta = quantmeta.classify(quant)
+    model = meta["model"] if meta["model"] != quantmeta.UNKNOWN else record.get("model") or quantmeta.UNKNOWN
+    return model, meta
+
+
+def _q4opt_summary_records(q4opt_records, base_order=0):
+    """Convert imported q4opt records into main Summary records per protocol."""
+    records = []
+    for index, record in enumerate(q4opt_records or []):
+        if not isinstance(record, dict):
+            continue
+        engine = record.get("engine")
+        model, meta = _q4opt_qwen4_model(record)
+        qwen4 = model in (quantmeta.BASE_MODEL, quantmeta.CYBER_MODEL)
+        if qwen4 and engine != "engine_rc5":
+            continue
+        raw_mode = str(record.get("mode") or "").lower()
+        mode = (
+            raw_mode
+            if raw_mode in SUMMARY_MODES
+            else "dflash2"
+            if raw_mode in ("spec", "mtp")
+            else None
+        )
+        if mode is None:
+            continue
+        decode = record.get("decode_tps")
+        prefill = record.get("prefill_tps")
+        accept = record.get("avg_accept")
+        decode = decode if isinstance(decode, (int, float)) and decode > 0 else None
+        prefill = prefill if isinstance(prefill, (int, float)) and prefill > 0 else None
+        accept = (
+            accept
+            if mode == "dflash2" and isinstance(accept, (int, float)) and accept > 0
+            else None
+        )
+        if decode is None and prefill is None and accept is None:
+            continue
+        placement = _summary_placement({"placement": record.get("placement")})
+        quant = record.get("quant")
+        records.append(
+            dict(
+                order=base_order + index,
+                run_id=str(record.get("run_id") or f"q4opt:{index}"),
+                status="done",
+                model=model,
+                quant=quant,
+                quant_key=_summary_quant_key(quant),
+                recipe=meta["recipe"],
+                author=meta["author"],
+                ple="?",
+                placement=placement,
+                placement_group=_summary_placement_group(placement),
+                bucket=SUMMARY_PANEL_BUCKET,
+                mode=mode,
+                decode=decode,
+                prefill=prefill,
+                accept=accept,
+                synthetic=False,
+                protocol=PANEL_PROTOCOL,
+                q4opt=True,
+                engine=engine,
+                reduced=bool(record.get("reduced")),
+                vram_gib=record.get("vram_gib"),
+                ram_gib=record.get("ram_gib"),
+                raw_mode=raw_mode,
+            )
+        )
+    return records
 
 
 def _reference_quant():
@@ -608,7 +690,7 @@ def _active_cell_record(run):
     )
 
 
-def _summary_records(runs):
+def _summary_records(runs, q4opt_records=None):
     records = []
     running_configs: dict[Any, Any] = {}
     panel_groups: dict[Any, Any] = {}
@@ -624,6 +706,7 @@ def _summary_records(runs):
                 quant_key = _summary_quant_key(point["quant"])
                 meta = quantmeta.classify(point["quant"])
                 placement = _summary_placement(p)
+                protocol = _summary_protocol(p)
                 record = dict(
                     order=order,
                     run_id=run["run_id"],
@@ -642,6 +725,12 @@ def _summary_records(runs):
                     prefill=_positive(point, "prefill_tps"),
                     accept=_positive(point, "avg_accept") if p["mode"] == "dflash2" else None,
                     synthetic=synthetic(point),
+                    protocol=protocol,
+                    q4opt=False,
+                    reduced=False,
+                    vram_gib=None,
+                    ram_gib=None,
+                    engine=str((p.get("flags") or {}).get("engine") or ""),
                 )
                 records.append(record)
                 continue
@@ -663,6 +752,7 @@ def _summary_records(runs):
                 placement,
                 p["mode"],
                 point.get("repeat"),
+                _summary_protocol(p),
             )
             group = panel_groups.setdefault(key, {"decode": [], "prefill": [], "accept": []})
             decode = _positive(point, "decode_tps")
@@ -690,6 +780,7 @@ def _summary_records(runs):
             placement,
             mode,
             _repeat,
+            protocol,
         ) = key
         decode = None
         if values["decode"]:
@@ -722,8 +813,15 @@ def _summary_records(runs):
             prefill=prefill,
             accept=accept,
             synthetic=False,
+            protocol=protocol,
+            q4opt=False,
+            reduced=False,
+            vram_gib=None,
+            ram_gib=None,
+            engine=None,
         )
         records.append(record)
+    records.extend(_q4opt_summary_records(q4opt_records, base_order=len(runs) + 1))
     for order, run in enumerate(runs):
         if run.get("status") != "running":
             continue
@@ -822,11 +920,12 @@ def _mode_summary(run_values, run_meta, mode, pending):
     )
 
 
-def _summary_rows(runs):
-    records, running_configs = _summary_records(runs)
+def _summary_rows(runs, q4opt_records=None):
+    records, running_configs = _summary_records(runs, q4opt_records)
     grouped: dict[Any, Any] = {}
     for record in records:
         key = (
+            record.get("protocol", LEGACY_PROTOCOL),
             record["model"],
             record["quant_key"],
             record["ple"],
@@ -836,7 +935,7 @@ def _summary_rows(runs):
         grouped.setdefault(key, []).append(record)
     bucket_order = (*SUMMARY_BUCKETS, SUMMARY_PANEL_BUCKET)
     rows = []
-    for (model, quant_key, ple, placement_group, bucket), bucket_records in grouped.items():
+    for (protocol, model, quant_key, ple, placement_group, bucket), bucket_records in grouped.items():
         run_values, run_meta = _run_values(bucket_records)
         if not run_values:
             continue
@@ -881,6 +980,8 @@ def _summary_rows(runs):
                 accept["dflash2"] = _latest_metric_for_mode(run_values, run_meta, "avg_accept", "dflash2")
         latest_order = max(run_values)
         earliest = min(bucket_records, key=lambda record: record["order"])
+        vrams = [record["vram_gib"] for record in bucket_records if record.get("vram_gib") is not None]
+        engines = [record.get("engine") for record in bucket_records if record.get("engine")]
         rows.append(
             dict(
                 model=model,
@@ -903,10 +1004,17 @@ def _summary_rows(runs):
                 accept=accept,
                 accept_pending=accept_pending,
                 accept_previous=accept_previous,
+                protocol=protocol,
+                q4opt=any(record.get("q4opt") for record in bucket_records),
+                reduced=any(record.get("reduced") for record in bucket_records),
+                vram_gib=max(vrams) if vrams else None,
+                main_engine=engines[0] if engines else None,
             )
         )
     rows.sort(
         key=lambda row: (
+            row["model"] != quantmeta.BASE_MODEL,
+            row["model"] != quantmeta.CYBER_MODEL,
             val_casefold(row["model"]),
             val_casefold(row["quant"]),
             SUMMARY_PLES.index(row["ple"]) if row["ple"] in SUMMARY_PLES else len(SUMMARY_PLES),
@@ -915,12 +1023,13 @@ def _summary_rows(runs):
             row["placement"],
             bucket_order.index(row["bucket"]) if row["bucket"] in bucket_order else 9,
             row["bucket"],
+            row.get("protocol", ""),
         )
     )
     return rows, running_configs
 
 
-def _summary_grid(runs):
+def _summary_grid(runs, q4opt_records=None):
     entities: dict[Any, Any] = {}
     for order, run in enumerate(runs):
         if run.get("status") not in ("done", "running"):
@@ -929,14 +1038,16 @@ def _summary_grid(runs):
             if not _summary_grid_member(point):
                 continue
             p = point["protocol"]
+            protocol = _summary_protocol(p)
             quant_key = _summary_quant_key(point["quant"])
             meta = quantmeta.classify(point["quant"])
             placement = _summary_placement(p)
             group = _summary_placement_group(placement)
-            key = (meta["model"], quant_key, group)
+            key = (protocol, meta["model"], quant_key, group)
             entity = entities.setdefault(
                 key,
                 {
+                    "protocol": protocol,
                     "model": meta["model"],
                     "quant": point["quant"],
                     "quant_key": quant_key,
@@ -946,6 +1057,8 @@ def _summary_grid(runs):
                     "placement": placement,
                     "placement_order": order,
                     "ples": set(),
+                    "reduced": False,
+                    "main_engine": None,
                 },
             )
             if order >= entity["placement_order"]:
@@ -954,8 +1067,34 @@ def _summary_grid(runs):
             ple = _summary_ple(p)
             if ple in SUMMARY_PLES:
                 entity["ples"].add(ple)
+    for record in _q4opt_summary_records(q4opt_records, base_order=len(runs) + 1):
+        key = (record["protocol"], record["model"], record["quant_key"], record["placement_group"])
+        entity = entities.setdefault(
+            key,
+            {
+                "protocol": record["protocol"],
+                "model": record["model"],
+                "quant": record["quant"],
+                "quant_key": record["quant_key"],
+                "recipe": record["recipe"],
+                "author": record["author"],
+                "placement_group": record["placement_group"],
+                "placement": record["placement"],
+                "placement_order": record["order"],
+                "ples": set(),
+                "reduced": False,
+                "main_engine": record.get("engine"),
+            },
+        )
+        if record["order"] >= entity["placement_order"]:
+            entity["placement"] = record["placement"]
+            entity["placement_order"] = record["order"]
+        entity["reduced"] = entity["reduced"] or bool(record.get("reduced"))
+        if record.get("engine") and not entity.get("main_engine"):
+            entity["main_engine"] = record["engine"]
     result = [
         dict(
+            protocol=entity["protocol"],
             model=entity["model"],
             quant=entity["quant"],
             quant_key=entity["quant_key"],
@@ -964,15 +1103,20 @@ def _summary_grid(runs):
             placement=entity["placement"],
             placement_group=entity["placement_group"],
             ples=sorted(entity["ples"], key=lambda value: SUMMARY_PLES.index(value)),
+            reduced=entity.get("reduced", False),
+            main_engine=entity.get("main_engine"),
         )
         for entity in entities.values()
     ]
     result.sort(
         key=lambda entity: (
+            entity["model"] != quantmeta.BASE_MODEL,
+            entity["model"] != quantmeta.CYBER_MODEL,
             val_casefold(entity["model"]),
             val_casefold(entity["quant"]),
             SUMMARY_PLACEMENTS.index(entity["placement"]) if entity["placement"] in SUMMARY_PLACEMENTS else 9,
             entity["placement"],
+            entity["protocol"],
         )
     )
     return result
@@ -986,8 +1130,22 @@ def _empty_llama():
     return dict(prefill=None, decode=None, source="none")
 
 
-def _llama_history(runs):
-    grouped: dict[str, dict[str, list[float]]] = {}
+def _choose_engine_mode(engine, modes):
+    available = {mode: value for mode, value in modes.items() if value is not None}
+    if not available:
+        return None, None
+    if engine == "llama.cpp":
+        for preferred in ("mtp", "spec", "nospec"):
+            if preferred in available:
+                return preferred, available[preferred]
+    else:
+        mode, value = max(available.items(), key=lambda item: item[1])
+        return mode, value
+    return None, None
+
+
+def _llama_history(runs, q4opt_records=None):
+    grouped: dict[str, dict[str, Any]] = {}
     for run in runs:
         if run.get("status") not in ("done", "running"):
             continue
@@ -1007,23 +1165,61 @@ def _llama_history(runs):
                 if _summary_panel_reference(point)
                 else _summary_bucket(point["protocol"].get("prompt_len"))
             )
-            slot = grouped.setdefault(bucket, {"decode": [], "prefill": []})
+            slot = grouped.setdefault(bucket, {"decode": [], "prefill": [], "source": "history"})
             if (value := _positive(point, "decode_tps")) is not None:
                 slot["decode"].append(value)
             if (value := _positive(point, "prefill_tps")) is not None:
                 slot["prefill"].append(value)
-    return {
-        bucket: dict(
+    reference_key = _reference_quant_key()
+    q4opt_llama: dict[str, dict[str, Any]] = {}
+    for record in q4opt_records or []:
+        if not isinstance(record, dict) or record.get("engine") != "llama.cpp":
+            continue
+        model, _meta = _q4opt_qwen4_model(record)
+        if model not in (quantmeta.BASE_MODEL, quantmeta.CYBER_MODEL):
+            continue
+        if reference_key is None or _summary_quant_key(record.get("quant")) != reference_key:
+            continue
+        if record.get("placement") not in ("1gpu", None):
+            continue
+        bucket = SUMMARY_PANEL_BUCKET
+        slot = q4opt_llama.setdefault(bucket, {})
+        raw_mode = str(record.get("mode") or "nospec")
+        if (decode := _num_positive(record.get("decode_tps"))) is not None:
+            slot.setdefault(raw_mode, {}).setdefault("decode", []).append(decode)
+        if (prefill := _num_positive(record.get("prefill_tps"))) is not None:
+            slot.setdefault(raw_mode, {}).setdefault("prefill", []).append(prefill)
+    result = {}
+    for bucket, values in grouped.items():
+        result[bucket] = dict(
             prefill=_median_values(values["prefill"]),
             decode=_median_values(values["decode"]),
             source="history",
         )
-        for bucket, values in grouped.items()
-        if values["decode"] or values["prefill"]
+    for bucket, modes in q4opt_llama.items():
+        chosen_mode, decode = _choose_engine_mode(
+            "llama.cpp", {mode: _median_values(slot.get("decode", [])) for mode, slot in modes.items()}
+        )
+        if decode is None:
+            continue
+        prefill_values = modes.get(chosen_mode, {}).get("prefill", []) if chosen_mode else []
+        result[bucket] = dict(
+            prefill=_median_values(prefill_values),
+            decode=decode,
+            source="q4opt",
+        )
+    return {
+        bucket: value
+        for bucket, value in result.items()
+        if value["decode"] is not None or value["prefill"] is not None
     }
 
 
-def _engine_rows(runs):
+def _num_positive(value):
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else None
+
+
+def _engine_rows(runs, q4opt_records=None):
     grouped: dict[Any, Any] = {}
     for order, run in enumerate(runs):
         if run.get("status") not in ("done", "running"):
@@ -1054,10 +1250,16 @@ def _engine_rows(runs):
             if decode is None:
                 continue
             meta = quantmeta.classify(point["quant"])
-            key = ("llama.cpp", meta["model"], quantmeta.quant_key(point["quant"]), _summary_bucket(prompt_len))
+            key = (
+                "llama.cpp",
+                _summary_protocol(p),
+                meta["model"],
+                quantmeta.quant_key(point["quant"]),
+                _summary_bucket(prompt_len),
+            )
             grouped.setdefault(key, {}).setdefault(order, []).append(decode)
     rows = []
-    for (engine, model, quant_key, bucket), by_order in grouped.items():
+    for (engine, protocol, model, quant_key, bucket), by_order in grouped.items():
         latest = max(by_order)
         rows.append(
             dict(
@@ -1066,23 +1268,73 @@ def _engine_rows(runs):
                 quant_key=quant_key,
                 bucket=bucket,
                 decode=median(by_order[latest]),
+                mode=None,
+                reduced=False,
+                protocol=protocol,
+                source="history",
             )
         )
-    rows.sort(key=lambda row: (row["engine"], row["model"], row["quant_key"], row["bucket"]))
+    q4opt_grouped: dict[Any, Any] = {}
+    for record in q4opt_records or []:
+        if not isinstance(record, dict):
+            continue
+        engine = record.get("engine")
+        if engine not in SUMMARY_ENGINES:
+            continue
+        model, _meta = _q4opt_qwen4_model(record)
+        quant_key = _summary_quant_key(record.get("quant"))
+        protocol = PANEL_PROTOCOL
+        bucket = SUMMARY_PANEL_BUCKET
+        key = (engine, protocol, model, quant_key, bucket)
+        mode = str(record.get("mode") or "nospec")
+        slot = q4opt_grouped.setdefault(key, {})
+        entry = slot.setdefault(mode, {"decode": [], "reduced": False})
+        if (decode := _num_positive(record.get("decode_tps"))) is not None:
+            entry["decode"].append(decode)
+        entry["reduced"] = entry["reduced"] or bool(record.get("reduced"))
+    for (engine, protocol, model, quant_key, bucket), modes in q4opt_grouped.items():
+        mode, decode = _choose_engine_mode(
+            engine, {name: _median_values(slot["decode"]) for name, slot in modes.items()}
+        )
+        if decode is None or mode is None:
+            continue
+        rows.append(
+            dict(
+                engine=engine,
+                model=model,
+                quant_key=quant_key,
+                bucket=bucket,
+                decode=decode,
+                mode=mode,
+                reduced=bool(modes[mode].get("reduced")),
+                protocol=protocol,
+                source="q4opt",
+            )
+        )
+    rows.sort(key=lambda row: (row["protocol"], row["engine"], row["model"], row["quant_key"], row["bucket"]))
     return rows
 
 
-def _main_for_ple(rows, llama, ple):
+def _main_for_ple(rows, llama, ple, protocol=None):
     reference_key = _reference_quant_key()
     if reference_key is not None:
+        candidate_rows = [row for row in rows if protocol is None or row.get("protocol") == protocol]
+        buckets = (
+            (SUMMARY_PANEL_BUCKET,)
+            if protocol == PANEL_PROTOCOL
+            else (SUMMARY_CONTROL_BUCKET, SUMMARY_PANEL_BUCKET, *SUMMARY_BUCKETS)
+        )
         for placement in SUMMARY_PLACEMENTS:
-            for bucket in (SUMMARY_CONTROL_BUCKET, SUMMARY_PANEL_BUCKET, *SUMMARY_BUCKETS):
+            for bucket in buckets:
                 main_row = next(
                     (
                         row
-                        for row in rows
+                        for row in candidate_rows
                         if row["quant_key"] == reference_key
-                        and row["ple"] == ple
+                        and (
+                            row["ple"] == ple
+                            or (protocol == PANEL_PROTOCOL and row.get("ple") == "?")
+                        )
                         and row["placement"] == placement
                         and row["bucket"] == bucket
                     ),
@@ -1122,16 +1374,17 @@ def _main_from_row(main_row, llama, ple):
             return (main_row.get("accept_previous") or {}).get(mode)
         return (main_row.get("accept") or {}).get(mode)
 
+    source = "q4opt" if main_row.get("q4opt") else "history"
     nospec = dict(
         prefill=prefill_value("nospec"),
         decode=decode_value(main_row.get("nospec")),
-        source="history",
+        source=source,
     )
     dflash2 = dict(
         prefill=prefill_value("dflash2"),
         decode=decode_value(main_row.get("dflash2")),
         accept=accept_value("dflash2"),
-        source="history",
+        source=source,
     )
     llama_entry = llama.get(main_row.get("bucket")) if main_row and main_row.get("bucket") else None
     return dict(
@@ -1146,17 +1399,32 @@ def _main_from_row(main_row, llama, ple):
     )
 
 
-def history_summary(runs):
-    rows, running_configs = _summary_rows(runs)
-    grid = _summary_grid(runs)
-    llama = _llama_history(runs)
+def history_summary(runs, q4opt_records=None):
+    rows, running_configs = _summary_rows(runs, q4opt_records)
+    grid = _summary_grid(runs, q4opt_records)
+    llama = _llama_history(runs, q4opt_records)
+    engines = _engine_rows(runs, q4opt_records)
+    protocols = {row.get("protocol") for row in rows}
+    protocols.update(entity.get("protocol") for entity in grid)
+    protocols.update(entry.get("protocol") for entry in engines)
+    protocols.discard(None)
+    ordered_protocols = (
+        [PANEL_PROTOCOL, *sorted(protocol for protocol in protocols if protocol != PANEL_PROTOCOL)]
+        if PANEL_PROTOCOL in protocols
+        else sorted(protocols)
+    )
+    if not ordered_protocols:
+        ordered_protocols = [LEGACY_PROTOCOL]
+    default_protocol = PANEL_PROTOCOL if PANEL_PROTOCOL in ordered_protocols else ordered_protocols[0]
     ple_values = []
     for ple in (*SUMMARY_PLES, *sorted({row["ple"] for row in rows})):
         if ple not in ple_values and ple != "?":
             ple_values.append(ple)
-    main_by_ple = {ple: _main_for_ple(rows, llama, ple) for ple in (*SUMMARY_PLES, *ple_values)}
+    main_by_ple = {
+        ple: _main_for_ple(rows, llama, ple, default_protocol) for ple in (*SUMMARY_PLES, *ple_values)
+    }
     default_ple = SUMMARY_DEFAULT_PLE
-    main = main_by_ple.get(default_ple) or _main_for_ple(rows, llama, default_ple)
+    main = main_by_ple.get(default_ple) or _main_for_ple(rows, llama, default_ple, default_protocol)
     running_list = [
         dict(
             model=config["model"],
@@ -1174,8 +1442,10 @@ def history_summary(runs):
         rows=rows,
         grid=grid,
         running_configs=running_list,
-        engines=_engine_rows(runs),
+        engines=engines,
         ples=ple_values,
+        protocols=ordered_protocols,
+        default_protocol=default_protocol,
         main=main,
         main_by_ple=main_by_ple,
         reference=dict(
@@ -1258,6 +1528,13 @@ def snapshot(
     root, db, run_id=None, compare=None, filters=None, include_runs=True, *, view=None, include_synthetic=True
 ):
     runs = available_runs(root, db)
+    q4opt_records: list[Any] = []
+    try:
+        from infertop.services import q4opt as q4opt_service
+
+        q4opt_records = q4opt_service.load(db).get("records", []) if db is not None else []
+    except (OSError, sqlite3.Error, ValueError, TypeError):
+        q4opt_records = []
     # Quality rows use the unfiltered runs: bench bests live on synthetic
     # points that the project view filtering below strips out.
     quality = quality_rows(runs)
@@ -1311,7 +1588,7 @@ def snapshot(
             for r in reversed(runs)
         ],
         rows=rows,
-        summary=history_summary(runs),
+        summary=history_summary(runs, q4opt_records),
         synthetic_decode_artifact_samples=artifact_count,
         excluded_decode_samples=artifact_count if view and not include_synthetic else 0,
     )

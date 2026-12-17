@@ -2219,7 +2219,9 @@ Ready! max_seq=8192 (BF16 KV)
         text = "\n".join(
             "".join(t for t, _ in row) for row in display.history_lines(data, 223, summary_ple="iq4_nl")
         )
-        self.assertTrue(text.startswith("infertop · History · Summary   PLE: IQ4_NL · Filter: all quants"))
+        self.assertTrue(
+            text.startswith("infertop · History · Summary   Protocol: legacy · PLE: IQ4_NL · Filter: all quants")
+        )
         self.assertNotIn("? — help", text)
         self.assertNotIn("GLOSSARY:", text)
         hidden = "\n".join(
@@ -3248,7 +3250,7 @@ class HistoryPolishTests(unittest.TestCase):
         wide_rows, _ = display.frame({"history": data}, [], 3, 0, 24, 223)
         wide_footer = wide_rows[-1]
         wide_text = "".join(text for _, text, _ in wide_footer)
-        for hint in ("? Help", "v View", "e PLE", "b Base", "q Quit", "1..6 Pages"):
+        for hint in ("? Help", "v View", "t Protocol", "e PLE", "b Base", "q Quit", "1..6 Pages"):
             self.assertIn(hint, wide_text)
         for inactive in ("Tab Metrics", "p Prompt", "c Changes", "l Legacy", "i Details"):
             self.assertNotIn(inactive, wide_text)

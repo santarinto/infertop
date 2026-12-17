@@ -33,18 +33,31 @@ MODEL_DESCRIPTIONS = {
             "tags lora/abliterated/tintero, model_type qwen4_moe, architectures Qwen4MoeForConditionalGeneration"
         ),
     },
+    "GLM-5.3-Flash": {
+        "description": "run through Maya (Maya-S24 IQ2_XXS_S / Maya-XS IQ1_S)",
+        "source": "q4opt competitor panel metadata",
+    },
+    "DeepSeek-V4.1-Flash": {
+        "description": "Maya-XS v2 IQ1_S, reduced protocol",
+        "source": "q4opt competitor panel metadata",
+    },
+    "HY4-Flash": {
+        "description": "Tencent Maya-S IQ2_S, reduced protocol",
+        "source": "q4opt competitor panel metadata",
+    },
     UNKNOWN: {
         "description": "? — model not identified from metadata",
         "source": "no match in GGUF/HF metadata",
     },
 }
 
-RECIPE_ORDER = ("base", "UD", "GSQ", "CYBER", UNKNOWN)
+RECIPE_ORDER = ("base", "UD", "GSQ", "CYBER", "Maya", UNKNOWN)
 RECIPE_AUTHORS = {
     "base": "Unsloth",
     "UD": "Unsloth Dynamic",
     "GSQ": "ISTA-DASLab",
     "CYBER": "sergiogmn",
+    "Maya": "Maya",
 }
 
 QUANT_ALIASES = {
@@ -123,6 +136,27 @@ QUANT_TABLE: dict[str, dict[str, Any]] = {
             "general.name=Qwen4-35B-A3B-Cyber; general.base_model.0.name=Qwen4 35B A3B; "
             "general.base_model.0.repo_url=https://huggingface.co/Qwen/Qwen4-35B-A3B"
         ),
+    },
+    "iq2xxss": {
+        "model": "GLM-5.3-Flash",
+        "recipe": "Maya",
+        "author": "Maya",
+        "gguf": None,
+        "evidence": "q4opt competitor GLM-5.3-Flash Maya-S24 IQ2_XXS_S",
+    },
+    "iq1s": {
+        "model": UNKNOWN,
+        "recipe": "Maya",
+        "author": "Maya",
+        "gguf": None,
+        "evidence": "q4opt competitor Maya-XS IQ1_S",
+    },
+    "iq2s": {
+        "model": "HY4-Flash",
+        "recipe": "Maya",
+        "author": "Maya",
+        "gguf": None,
+        "evidence": "q4opt competitor HY4-Flash Maya-S IQ2_S",
     },
 }
 
@@ -268,8 +302,12 @@ def recipe_heading(recipe, author=None):
     recipe = recipe or UNKNOWN
     if recipe == UNKNOWN:
         return UNKNOWN
-    label = {"base": "base", "UD": "UD", "GSQ": "GSQ-RCO", "CYBER": "CYBER"}.get(recipe, recipe)
+    label = {"base": "base", "UD": "UD", "GSQ": "GSQ-RCO", "CYBER": "CYBER", "Maya": "Maya"}.get(
+        recipe, recipe
+    )
     resolved = RECIPE_AUTHORS.get(recipe) or author or UNKNOWN
+    if label == resolved:
+        return label
     return f"{label} · {resolved}"
 
 

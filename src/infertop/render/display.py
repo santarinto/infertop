@@ -193,6 +193,7 @@ def _history_status_hints(summary=True, history_only=False):
         hints = [
             ("?", tr("Help")),
             ("v", tr("View")),
+            ("t", tr("Protocol")),
             ("e", tr("PLE")),
             ("b", tr("Base")),
         ]
@@ -316,6 +317,7 @@ def frame(
     summary_ple="iq4_nl",
     glossary=True,
     history_only=False,
+    summary_protocol=None,
 ):
     """Build a bounded frame. Every long list is reachable by scrolling."""
     height, width = max(1, height), max(1, width)
@@ -379,6 +381,7 @@ def frame(
                 show_legacy=show_legacy,
                 summary_ple=summary_ple,
                 glossary=glossary,
+                summary_protocol=summary_protocol,
             )
             if focus and selected in anchors:
                 line_index = anchors[selected]
@@ -739,6 +742,7 @@ def tui(
     initial_show_legacy=False,
     initial_summary_ple="iq4_nl",
     initial_glossary=True,
+    initial_summary_protocol=None,
 ):
     with contextlib.suppress(curses.error):
         curses.curs_set(0)
@@ -752,6 +756,7 @@ def tui(
     summary_ple = initial_summary_ple.lower() if isinstance(initial_summary_ple, str) else "iq4_nl"
     if summary_ple not in HISTORY_PLES:
         summary_ple = "iq4_nl"
+    summary_protocol = initial_summary_protocol if isinstance(initial_summary_protocol, str) else None
     prompt_min = initial_prompt_min if initial_prompt_min in (0, 2000, 4096) else 2000
     changed_only = bool(initial_changed_only)
     show_legacy = bool(initial_show_legacy)
@@ -824,6 +829,7 @@ def tui(
                         summary_ple=summary_ple,
                         glossary=glossary,
                         history_only=history_only,
+                        summary_protocol=summary_protocol,
                     )
                     focus = False
                 else:
@@ -893,6 +899,16 @@ def tui(
                 scroll = 0
                 selected = None
                 focus = False
+            elif key in (ord("t"), ord("T")) and page == 3 and summary:
+                data = (snap or {}).get("history", {}).get("summary", {})
+                choices = list(data.get("protocols") or [])
+                if choices:
+                    current = summary_protocol or data.get("default_protocol") or choices[0]
+                    index = choices.index(current) if current in choices else 0
+                    summary_protocol = choices[(index + 1) % len(choices)]
+                    scroll = 0
+                    selected = None
+                    focus = False
             elif key in (ord("e"), ord("E")) and page == 3:
                 index = HISTORY_PLES.index(summary_ple) if summary_ple in HISTORY_PLES else 0
                 summary_ple = HISTORY_PLES[(index + 1) % len(HISTORY_PLES)]

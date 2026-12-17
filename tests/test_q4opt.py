@@ -125,6 +125,26 @@ def build_tree(root):
     )
     write_json(base / "llama-quants/results/ud_iq2_xs_mtp.responses.json", {"ignored": True})
     write_json(
+        base / "llama-quants/results/cyber_q4_k_m_nomtp.json",
+        summary_doc("cyber_q4_k_m_nomtp", decode=74.416, prefill=1263.352),
+    )
+    write_json(
+        base / "quant-run/results/cyber_q4_k_m_nospec.json",
+        raw_cell("cyber_q4_k_m", "nospec", decode=93.8, prefill=1066.8),
+    )
+    write_json(
+        base / "quant-run/results/cyber_q4_k_m_dflash2.json",
+        raw_cell("cyber_q4_k_m", "dflash2", decode=160.8, prefill=1059.5, accept=2.95),
+    )
+    write_json(
+        base / "quant-run/results/ud_iq2_xs_nospec.json",
+        raw_cell("ud_iq2_xs", "nospec", decode=106, prefill=1547),
+    )
+    write_json(
+        base / "quant-run/results/ud_iq2_xs_dflash2.json",
+        raw_cell("ud_iq2_xs", "dflash2", decode=194, prefill=1524, accept=3.04),
+    )
+    write_json(
         base / "quant-run/results/ud_iq4_xs_nospec.json",
         raw_cell("ud_iq4_xs", "nospec", decode=106, prefill=1819),
     )
@@ -212,8 +232,8 @@ class Q4optTests(unittest.TestCase):
         self.assertEqual(
             parsed["parsed_sources"],
             {
-                "llama-quants": 2,
-                "quant-run": 2,
+                "llama-quants": 3,
+                "quant-run": 6,
                 "competitor": 2,
                 "competitor/glm-ds": 4,
                 "llama-fresh": 4,
@@ -222,8 +242,8 @@ class Q4optTests(unittest.TestCase):
         self.assertEqual(
             parsed["sources"],
             {
-                "llama-quants": 2,
-                "quant-run": 2,
+                "llama-quants": 3,
+                "quant-run": 6,
                 "competitor": 2,
                 "competitor/glm-ds": 4,
                 "llama-fresh": 2,
@@ -233,7 +253,7 @@ class Q4optTests(unittest.TestCase):
         records = {
             (record["engine"], record["model"], record["quant"], record["mode"]): record for record in parsed["records"]
         }
-        self.assertEqual(len(records), 12)
+        self.assertEqual(len(records), 17)
         llama = records[("llama.cpp", "Qwen4-35B-A3B", "UD-IQ2_XS", "nospec")]
         self.assertEqual(llama["protocol"], "panel-engine_rc5-v1")
         self.assertEqual(llama["source_path"], "llama-quants/results/ud_iq2_xs_nomtp.json")
@@ -252,6 +272,9 @@ class Q4optTests(unittest.TestCase):
         self.assertAlmostEqual(rc5["prefill_tps"], 1753.0)
         self.assertAlmostEqual(rc5["avg_accept"], 2.79)
         self.assertEqual(records[("engine_rc5", "Qwen4-35B-A3B", "UD-IQ4_XS", "nospec")]["source_group"], "quant-run")
+        cyber_llama = records[("llama.cpp", "Qwen4-35B-A3B", "Cyber-Q4_K_M", "nospec")]
+        self.assertAlmostEqual(cyber_llama["decode_tps"], 74.416)
+        self.assertIsNone(cyber_llama["avg_accept"])
         maya = records[("Maya", "Qwen4-35B-A3B", "UD-IQ4_XS", "mtp")]
         self.assertAlmostEqual(maya["decode_tps"], 32.533)
         self.assertEqual(maya["avg_accept"], 2.6382)
@@ -269,13 +292,13 @@ class Q4optTests(unittest.TestCase):
 
     def test_import_is_idempotent_and_history_ignores_q4opt_rows(self):
         first = self.import_tree()
-        self.assertEqual((first["found"], first["updated"], first["unchanged"]), (12, 12, 0))
+        self.assertEqual((first["found"], first["updated"], first["unchanged"]), (17, 17, 0))
         self.assertEqual(first["sources"]["llama-fresh"], 2)
         self.assertEqual(len(first["duplicates"]), 2)
         second = self.import_tree()
-        self.assertEqual((second["found"], second["updated"], second["unchanged"]), (12, 0, 12))
+        self.assertEqual((second["found"], second["updated"], second["unchanged"]), (17, 0, 17))
         data = q4opt.load(SQLiteStorage(self.db))
-        self.assertEqual(data["count"], 12)
+        self.assertEqual(data["count"], 17)
         self.assertEqual(data["reduced"], 2)
         decodes = [record["decode_tps"] for record in data["records"] if record.get("decode_tps") is not None]
         self.assertEqual(decodes, sorted(decodes, reverse=True))
@@ -310,6 +333,68 @@ class Q4optTests(unittest.TestCase):
         history_rows, _ = display.frame({"history": {}}, [], 3, 0, 24, 223)
         self.assertIn("1..6 Pages", "".join(text for _, text, _ in history_rows[-1]))
 
+    def test_summary_integrates_q4opt_protocols_and_other_models(self):
+        self.import_tree()
+        root = self.tmp / "root"
+        old = root / "old-run"
+        old.mkdir(parents=True)
+        (old / "meta.json").write_text(json.dumps(dict(status="done", start_ts="2026-12-15T00:00:01+00:00")))
+        protocol = {
+            "kv": "int8",
+            "max_seq": 4096,
+            "embed_uva": False,
+            "mode": "nospec",
+            "prompt_source": "real",
+            "prompt_len": 2048,
+            "binary_sha": "a" * 64,
+            "commit": "b" * 40,
+            "max_new": 32,
+            "ple": "iq4_nl",
+            "execution": "graphed",
+            "flags": {"seed": 1},
+            "temp": 0,
+        }
+        (old / "runmon-protocol.json").write_text(
+            json.dumps(dict(kind="bench", model="Qwen4-35B-A3B", quant="UD-IQ4_XS", protocol=protocol))
+        )
+        (old / "results.tsv").write_text("repeat\tprefill_tps\tdecode_tps\tstatus\n1\t999\t99\tok\n")
+        history.ingest(root, self.db)
+        data = history.snapshot(root, self.db, view="project")
+        summary = data["summary"]
+        self.assertEqual(summary["protocols"][0], "panel-engine_rc5-v1")
+        self.assertEqual(summary["default_protocol"], "panel-engine_rc5-v1")
+        self.assertEqual(summary["main"]["nospec"]["source"], "q4opt")
+        self.assertEqual(summary["main"]["llama"]["source"], "q4opt")
+        self.assertAlmostEqual(summary["main"]["llama"]["decode"], 102.802)
+        text = "\n".join(
+            "".join(t for t, _ in row)
+            for row in display.history_lines(data, 223, summary_ple="iq4_nl")
+        )
+        self.assertIn("Protocol: panel-engine_rc5-v1", text)
+        self.assertIn("VRAM", text)
+        self.assertIn("96.8 mtp", text)
+        self.assertIn("74.4 ns", text)
+        self.assertIn("37.3 ns", text)
+        self.assertNotIn("99.0", text)
+        for model in ("DeepSeek-V4.1-Flash", "GLM-5.3-Flash", "HY4-Flash"):
+            self.assertIn(model, text)
+        self.assertIn("IQ1_S ~", text)
+        row = next(line for line in text.splitlines() if line.startswith("UD-IQ2_XS"))
+        self.assertNotIn("37.3", row)
+        for ple in ("iq4_nl", "bf16", "all"):
+            filtered = "\n".join(
+                "".join(t for t, _ in line)
+                for line in display.history_lines(data, 223, summary_ple=ple)
+            )
+            self.assertIn("UD-IQ2_XS", filtered)
+        legacy = "\n".join(
+            "".join(t for t, _ in line)
+            for line in display.history_lines(data, 223, summary_ple="iq4_nl", summary_protocol="legacy")
+        )
+        self.assertIn("Protocol: legacy", legacy)
+        self.assertIn("99.0", legacy)
+        self.assertNotIn("111.5", legacy)
+
     def test_cli_import_and_q4opt_view(self):
         env = dict(os.environ, HOME=str(self.home), INFERTOP_PROFILE="q4sm", PYTHONPATH=str(SRC))
         command = [sys.executable, "-m", "infertop", "import-q4opt", "--local", "--db", str(self.db)]
@@ -317,7 +402,7 @@ class Q4optTests(unittest.TestCase):
         first = subprocess.run(command, env=env, capture_output=True, text=True, timeout=20)
         self.assertEqual(first.returncode, 0, first.stderr)
         payload = json.loads(first.stdout)
-        self.assertEqual((payload["found"], payload["updated"]), (12, 12))
+        self.assertEqual((payload["found"], payload["updated"]), (17, 17))
         second = subprocess.run(command, env=env, capture_output=True, text=True, timeout=20)
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertEqual(json.loads(second.stdout)["updated"], 0)
@@ -332,6 +417,7 @@ class Q4optTests(unittest.TestCase):
         self.assertIn("Q4OPT / panel benchmarks", plain.stdout)
         self.assertIn("UD-IQ4_XS", plain.stdout)
         self.assertIn("nospec~", plain.stdout)
+        self.assertEqual(json.loads(second.stdout)["found"], 17)
         as_json = subprocess.run(
             [sys.executable, "-m", "infertop", "--q4opt", "--json", "--local", "--db", str(self.db)],
             env=env,
@@ -340,7 +426,7 @@ class Q4optTests(unittest.TestCase):
             timeout=20,
         )
         self.assertEqual(as_json.returncode, 0, as_json.stderr)
-        self.assertEqual(json.loads(as_json.stdout)["count"], 12)
+        self.assertEqual(json.loads(as_json.stdout)["count"], 17)
 
 
 if __name__ == "__main__":

@@ -166,6 +166,11 @@ def main():
     )
     parser.add_argument("--changed-only", action="store_true", help="history detailed: only rows with nonzero delta")
     parser.add_argument("--show-legacy", action="store_true", help="history detailed: include legacy/incompatible rows")
+    parser.add_argument(
+        "--summary-protocol",
+        metavar="NAME",
+        help="history summary: protocol filter (default: panel-engine_rc5-v1 if present)",
+    )
     parser.add_argument("--no-glossary", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--help-legend", action="store_true", help="print full history help/legend in plain mode")
     parser.add_argument("--width", type=int, default=124, help="line width for --plain output")
@@ -332,6 +337,7 @@ def main():
                     initial_show_legacy=args.show_legacy,
                     initial_summary_ple=summary_ple,
                     initial_glossary=not args.no_glossary,
+                    initial_summary_protocol=args.summary_protocol,
                 )
             )
         os.execvp("ssh", ssh)
@@ -403,6 +409,7 @@ def main():
                 show_legacy=args.show_legacy,
                 summary_ple=summary_ple,
                 glossary=not args.no_glossary,
+                summary_protocol=args.summary_protocol,
             )
             print("\n".join("".join(txt for txt, _ in row) for row in lines))
         return
@@ -428,6 +435,7 @@ def main():
                 initial_show_legacy=args.show_legacy,
                 initial_summary_ple=summary_ple,
                 initial_glossary=not args.no_glossary,
+                initial_summary_protocol=args.summary_protocol,
             )
         )
     if args.feed:

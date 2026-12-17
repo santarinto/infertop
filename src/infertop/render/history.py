@@ -40,6 +40,7 @@ from infertop.render.common import (
     QUANT_UNDERSCORE,
     REFERENCE,
     TITLE,
+    WARN,
     WHITE,
     align_cell,
     branch_text,
@@ -793,6 +794,7 @@ def _detail_lines(row):
 
 
 HISTORY_PLES = ("iq4_nl", "bf16", "q8_0", "f16", "all")
+SUMMARY_PANEL_BUCKET = "PANEL"
 SUMMARY_FIXED_BUCKETS = ("PANEL", "2K", "4K", "32K")
 SUMMARY_ENGINES = ("llama.cpp", "Strata", "Maya")
 
@@ -985,11 +987,20 @@ def _summary_pending_row(config, ple):
     )
 
 
-def _summary_entities(data, ple, base_only):
-    all_rows = list(data.get("rows") or [])
-    grid = list(data.get("grid") or [])
+def _summary_entities(data, ple, base_only, protocol=None):
+    panel_protocol = protocol == "panel-engine_rc5-v1"
+    all_rows = [
+        row
+        for row in data.get("rows") or []
+        if protocol is None or row.get("protocol", "legacy") == protocol
+    ]
+    grid = [
+        entity
+        for entity in data.get("grid") or []
+        if protocol is None or entity.get("protocol", "legacy") == protocol
+    ]
     pending_rows = []
-    if ple != "all":
+    if ple != "all" and not panel_protocol:
         existing = {
             (
                 row.get("model"),
@@ -1025,7 +1036,10 @@ def _summary_entities(data, ple, base_only):
                 author=row.get("author"),
                 placement=row.get("placement"),
                 placement_group=row.get("placement_group", "hot"),
-                ples=[row.get("ple")],
+                ples=[] if panel_protocol else [row.get("ple")],
+                reduced=row.get("reduced", False),
+                main_engine=row.get("main_engine"),
+                protocol=row.get("protocol", "legacy"),
             )
             for row in flat
         )
@@ -1041,14 +1055,20 @@ def _summary_entities(data, ple, base_only):
                 placement_group=group,
                 ples=set(entity.get("ples") or []),
                 placements=set(),
+                reduced=bool(entity.get("reduced")),
             )
         if entity.get("placement") not in (None, "mixed"):
             grouped_grid[grid_key]["placements"].add(entity.get("placement"))
         grouped_grid[grid_key]["ples"].update(entity.get("ples") or [])
+        grouped_grid[grid_key]["reduced"] = grouped_grid[grid_key].get("reduced") or bool(entity.get("reduced"))
+        if entity.get("main_engine") and not grouped_grid[grid_key].get("main_engine"):
+            grouped_grid[grid_key]["main_engine"] = entity.get("main_engine")
     entities = []
     for (model, quant_key, placement_group), entity in grouped_grid.items():
         chosen_ples: list[Any]
-        if ple == "all":
+        if panel_protocol:
+            chosen_ples = ["?"]
+        elif ple == "all":
             ple_values = set(entity["ples"])
             ple_values.update(
                 row.get("ple")
@@ -1062,7 +1082,7 @@ def _summary_entities(data, ple, base_only):
         else:
             chosen_ples = [ple]
         for chosen_ple in chosen_ples:
-            if base_only and not filter_base_rows(
+            if base_only and not panel_protocol and not filter_base_rows(
                 [dict(model=model, quant=entity.get("quant"), quant_key=quant_key)]
             ):
                 continue
@@ -1076,7 +1096,14 @@ def _summary_entities(data, ple, base_only):
                         for candidate in flat
                         if candidate.get("model") == model
                         and candidate.get("quant_key") == quant_key
-                        and candidate.get("ple") == chosen_ple
+                        and (
+                            candidate.get("ple") == chosen_ple
+                            or (
+                                panel_protocol
+                                and candidate.get("q4opt")
+                                and candidate.get("ple") in (None, "?")
+                            )
+                        )
                         and candidate.get("placement_group", "hot") == placement_group
                         and candidate.get("bucket") == bucket
                     ),
@@ -1099,6 +1126,11 @@ def _summary_entities(data, ple, base_only):
                     if len(grid_placements) == 1
                     else entity.get("placement") or "mixed"
                 )
+            row_list = [row for row in buckets.values() if row is not None]
+            reduced = bool(entity.get("reduced")) or any(row.get("reduced") for row in row_list)
+            main_engine = entity.get("main_engine") or next(
+                (row.get("main_engine") for row in row_list if row.get("main_engine")), None
+            )
             entities.append(
                 dict(
                     model=model,
@@ -1111,13 +1143,23 @@ def _summary_entities(data, ple, base_only):
                     placement_group=placement_group,
                     buckets=buckets,
                     has_data=any(bucket_row is not None for bucket_row in buckets.values()),
+                    reduced=reduced,
+                    main_engine=main_engine,
                 )
             )
     ple_rank = {value: index for index, value in enumerate(HISTORY_PLES)}
     placement_rank = {"1gpu": 0, "1gpu+ram": 1, "?": 2}
+
+    def model_rank(model):
+        if model == quantmeta.BASE_MODEL:
+            return (0, "")
+        if model == quantmeta.CYBER_MODEL:
+            return (1, "")
+        return (2, val(model).casefold())
+
     entities.sort(
         key=lambda entity: (
-            val(entity.get("model")).casefold(),
+            model_rank(entity.get("model")),
             quantmeta.recipe_rank(entity.get("recipe")),
             val(entity.get("quant")).casefold(),
             ple_rank.get(val(entity.get("ple")), 9),
@@ -1125,7 +1167,7 @@ def _summary_entities(data, ple, base_only):
             val(entity.get("placement")),
         )
     )
-    return entities, ple == "all"
+    return entities, ple == "all" and not panel_protocol
 
 
 HELP_SECTIONS = (
@@ -1157,16 +1199,18 @@ HELP_SECTIONS = (
             "BUCKET = PANEL (whole Spec-Bench panel, ratio-of-sums median); 2K/4K/32K — "
             "future real long prompts ~2048/~4096/~32768 (32 new tokens); "
             "control 2048×32 of the matrix is synthetic, not in summary and shown in detailed (v)",
-            "START / NOW / Δ% = first and last other comparable run and now/start − 1; — = one run",
+            "START / NOW / Δ% = first and last comparable run of the same protocol and now/start − 1; "
+            "— = one run; protocols are never mixed in one Δ (t switches protocol, default panel-engine_rc5-v1)",
             "COMPARISON = decode tok/s of llama.cpp / Strata / Maya engines for the same bucket/PANEL and quant; "
-            "currently only llama.cpp is filled from real history",
+            "llama.cpp prefers MTP (marked mtp), else nospec (ns); q4opt Maya rows are marked with mode",
             "PANEL = Spec-Bench panel (14 prompts, up to 128 new tokens, median over repeats, ratio-of-sums)",
+            "VRAM = model/context residency in GiB where recorded; ~ = reduced protocol (warmup 1 + measured 1 round)",
             "★ (ASCII *) = reference row (profile reference quant, 1gpu, PANEL, current PLE); "
             "+5%/−12% = relative to that reference for the same bucket and mode, hidden when narrow",
             "· = no measurement; — = one comparable run / no Δ; ≈ = different quant, approximate comparison; "
             "? = unknown; mixed = mixed placement; … = running has not measured yet",
             "Summary uses real Spec-Bench measurements only; synthetic stays in detailed mode (v); "
-            "legacy/incompatible are excluded",
+            "legacy/incompatible are excluded; q4opt rows have no PLE and are kept by every PLE filter",
             "b: " + BASE_FILTER_LEGEND,
         ),
     ),
@@ -1174,10 +1218,10 @@ HELP_SECTIONS = (
         "KEY BINDINGS",
         (
             "? / h — help; Esc / ? / h / q — close help",
-            "v — summary/detailed; e — PLE (iq4_nl/bf16/q8_0/f16/all); b — base-only",
+            "v — summary/detailed; t — protocol (summary); e — PLE (iq4_nl/bf16/q8_0/f16/all); b — base-only",
             "p — prompt≥ (0/2000/4096); c — changes only; l — legacy/incompatible; s — sort",
             "Tab — metrics; i — details; j/k — selection; Enter — expand series/repeats",
-            "1..5 — sections; ←/→ — sections; ↑/↓/PgUp/PgDn/Home — scroll; q — quit",
+            "1..6 — sections; ←/→ — sections; ↑/↓/PgUp/PgDn/Home — scroll; q — quit",
         ),
     ),
 )
@@ -1193,10 +1237,15 @@ def help_lines(width):
     return out[:-1] if out else out
 
 
-def _summary_intro(width, base_only, entities, ple_label, glossary=True):
+def _summary_intro(width, base_only, entities, ple_label, glossary=True, protocol_label=None):
     out = []
     filter_label = "BASE ONLY" if base_only else "all quants"
-    out += _screen_title("Summary", (("PLE", ple_label), ("Filter", filter_label)), width)
+    fields = []
+    if protocol_label:
+        fields.append(("Protocol", protocol_label))
+    fields.append(("PLE", ple_label))
+    fields.append(("Filter", filter_label))
+    out += _screen_title("Summary", tuple(fields), width)
     if not entities:
         message = (
             "No base-quant measurements match these filters."
@@ -1208,11 +1257,22 @@ def _summary_intro(width, base_only, entities, ple_label, glossary=True):
 
 
 def _summary_vertical_items(
-    entity, show_ple, engine_index, *, show_diffs=False, diffs_by_bucket=None, reference=False
+    entity,
+    show_ple,
+    engine_index,
+    *,
+    show_diffs=False,
+    diffs_by_bucket=None,
+    reference=False,
+    buckets=None,
+    show_vram=False,
 ):
+    buckets = buckets or SUMMARY_FIXED_BUCKETS
     quant = quant_segments(entity.get("quant"))
     if reference:
         quant = [(text, REFERENCE) for text, _ in quant]
+    if entity.get("reduced"):
+        quant.append((" ~", WARN))
     running = any(
         row is not None and row.get("running") for row in entity["buckets"].values()
     )
@@ -1242,14 +1302,14 @@ def _summary_vertical_items(
             segments.extend([(f"  {engine} ", DIM), ("·", DIM)])
         items.append(segments)
         return items
-    for bucket_index, bucket in enumerate(SUMMARY_FIXED_BUCKETS):
-        row = entity["buckets"][bucket]
+    for bucket_index, bucket in enumerate(buckets):
+        row = entity["buckets"].get(bucket)
         diffs = (diffs_by_bucket or {}).get(bucket, {})
         ns_start, ns_now, ns_delta = _summary_decode_cells((row or {}).get("nospec"))
         df_start, df_now, df_delta = _summary_decode_cells((row or {}).get("dflash2"))
         ns_now = _with_relative(ns_now, diffs.get(("decode", "nospec")), show_diffs)
         df_now = _with_relative(df_now, diffs.get(("decode", "dflash2")), show_diffs)
-        branch = branch_text(last=bucket_index == len(SUMMARY_FIXED_BUCKETS) - 1)
+        branch = branch_text(last=bucket_index == len(buckets) - 1) if len(buckets) > 1 else " "
         bucket_segs = _bucket_cell(bucket, reference=reference and bucket == "PANEL" and row is not None)
         segments = [(branch, BRANCH), (" ", TITLE), *bucket_segs, (" ", TITLE), ("ns ", DIM)]
         for index, cell in enumerate((ns_start, ns_now, ns_delta)):
@@ -1279,6 +1339,10 @@ def _summary_vertical_items(
         )
         segments.append(("  acc df2 ", DIM))
         segments.extend(_summary_metric_cell(row, "accept", "{:.3f}", "dflash2"))
+        if show_vram:
+            segments.append(("  vram ", DIM))
+            vram = (row or {}).get("vram_gib")
+            segments.append((f"{vram:.1f}" if vram is not None else "·", WHITE if vram is not None else DIM))
         for engine in SUMMARY_ENGINES:
             segments.append((f"  {engine} ", DIM))
             segments.extend(_summary_engine_cell(engine, entity, bucket, engine_index))
@@ -1295,21 +1359,32 @@ def _summary_engine_index(engines):
         quant_key = val(entry.get("quant_key"))
         bucket = val(entry.get("bucket"))
         exact[(engine, model, quant_key, bucket)] = entry
-        approx.setdefault((engine, model, bucket), {})[quant_key] = entry
+        if entry.get("source") != "q4opt":
+            approx.setdefault((engine, model, bucket), {})[quant_key] = entry
     return exact, approx
 
 
+def _engine_marker(mode):
+    return {"nospec": "ns", "mtp": "mtp", "spec": "spec", "dflash2": "df2"}.get(str(mode or ""), "")
+
+
 def _summary_engine_cell(engine, entity, bucket, engine_index):
+    if entity.get("main_engine") == engine:
+        return [("·", DIM)]
     exact, approx = engine_index
     model = val(entity.get("model"))
     quant_key = val(entity.get("quant_key"))
     entry = exact.get((engine, model, quant_key, val(bucket)))
     if entry is not None:
-        return [(f"{entry['decode']:.1f}", WHITE)]
+        marker = _engine_marker(entry.get("mode"))
+        suffix = (f" {marker}" if marker else "") + ("~" if entry.get("reduced") else "")
+        return [(f"{entry['decode']:.1f}{suffix}", WHITE)]
     candidates = approx.get((engine, model, val(bucket)), {})
     if len(candidates) == 1:
-        value = next(iter(candidates.values()))["decode"]
-        return [(f"≈{value:.1f}", DOWN)]
+        entry = next(iter(candidates.values()))
+        marker = _engine_marker(entry.get("mode"))
+        suffix = (f" {marker}" if marker else "") + ("~" if entry.get("reduced") else "")
+        return [(f"≈{entry['decode']:.1f}{suffix}", DOWN)]
     return [("·", DIM)]
 
 
@@ -1326,6 +1401,7 @@ def _summary_grid_row(
     bucket,
     row,
     show_ple,
+    show_vram,
     engine_index,
     entity_placement,
     *,
@@ -1339,10 +1415,13 @@ def _summary_grid_row(
 ):
     cells = [quant_cell if quant_cell is not None else quant_segments(entity.get("quant"))]
     if show_ple:
-        cells.append([(entity["ple"].upper(), WHITE)])
+        ple_text = entity["ple"].upper() if entity.get("ple") not in (None, "?") else "—"
+        cells.append([(ple_text, WHITE)])
     if placeholder:
         cells.append(_summary_placement_cell(entity.get("placement"), dim=True))
         cells.append([("·", DIM)])
+        if show_vram:
+            cells.append([("·", DIM)])
     else:
         placement = (
             "mixed"
@@ -1351,6 +1430,9 @@ def _summary_grid_row(
         )
         cells.append(_summary_placement_cell(placement))
         cells.append(_bucket_cell(bucket, reference=reference))
+        if show_vram:
+            vram = row.get("vram_gib") if row is not None else None
+            cells.append([(f"{vram:.1f}", WHITE)] if vram is not None else [("·", DIM)])
     diffs = diffs or {}
     value_widths = value_widths or {}
     pct_widths = pct_widths or {}
@@ -1398,21 +1480,64 @@ def _summary_grid_row(
 
 
 
-def summary_lines(history, width, *, sort="decode", base_only=False, summary_ple="iq4_nl", glossary=True):
+def summary_lines(
+    history,
+    width,
+    *,
+    sort="decode",
+    base_only=False,
+    summary_ple="iq4_nl",
+    glossary=True,
+    summary_protocol=None,
+):
     data = history.get("summary") or {}
+    protocols = list(data.get("protocols") or [])
+    if not protocols:
+        protocols = sorted(
+            {
+                item.get("protocol")
+                for key in ("rows", "grid", "engines")
+                for item in (data.get(key) or [])
+                if item.get("protocol")
+            }
+        )
+    protocol = summary_protocol if summary_protocol in protocols else None
+    if protocol is None:
+        protocol = data.get("default_protocol") or (protocols[0] if protocols else None)
+    panel_protocol = protocol == "panel-engine_rc5-v1"
+    if protocols:
+        view = dict(
+            data,
+            rows=[row for row in data.get("rows") or [] if row.get("protocol", "legacy") == protocol],
+            grid=[entity for entity in data.get("grid") or [] if entity.get("protocol", "legacy") == protocol],
+            engines=[
+                entry for entry in data.get("engines") or [] if entry.get("protocol", "legacy") == protocol
+            ],
+        )
+    else:
+        view = data
     ple = _normalize_ple(summary_ple)
-    entities, show_ple = _summary_entities(data, ple, base_only)
+    entities, show_ple = _summary_entities(view, ple, base_only, protocol)
     ple_label = "ALL" if ple == "all" else ple.upper()
-    out = _summary_intro(width, base_only, entities, ple_label, glossary=glossary)
+    out = _summary_intro(
+        width,
+        base_only,
+        entities,
+        ple_label,
+        glossary=glossary,
+        protocol_label=protocol or "legacy",
+    )
     if not entities:
         return out
-    engine_index = _summary_engine_index(data.get("engines") or [])
+    engine_index = _summary_engine_index(view.get("engines") or [])
+    show_vram = any(row.get("vram_gib") is not None for row in view.get("rows") or [])
     header = ["QUANT"]
     if show_ple:
         header.append("PLE")
+    header += ["PLACE", "BUCKET"]
+    if show_vram:
+        header.append("VRAM")
     header += [
-        "PLACE",
-        "BUCKET",
         tr("START"),
         tr("NOW"),
         "Δ%",
@@ -1424,8 +1549,9 @@ def summary_lines(history, width, *, sort="decode", base_only=False, summary_ple
         "df2",
         *SUMMARY_ENGINES,
     ]
+    render_buckets = (SUMMARY_PANEL_BUCKET,) if panel_protocol else SUMMARY_FIXED_BUCKETS
     reference_key = _reference_quant_key()
-    reference_entities = _reference_entities(entities, ple)
+    reference_entities = _reference_entities(entities, "?" if panel_protocol else ple)
 
     def is_reference(entity):
         return reference_entities.get(entity.get("ple")) is entity
@@ -1448,21 +1574,24 @@ def summary_lines(history, width, *, sort="decode", base_only=False, summary_ple
             entity_placement = val(entity.get("placement"))
             entity_rows = []
             if entity.get("has_data"):
-                for bucket_index, bucket in enumerate(SUMMARY_FIXED_BUCKETS):
+                for bucket_index, bucket in enumerate(render_buckets):
                     row = entity["buckets"][bucket]
                     reference_row = is_reference(entity) and bucket == "PANEL" and row is not None
                     if bucket_index == 0:
                         quant_cell = quant_segments(entity.get("quant"))
+                        if entity.get("reduced"):
+                            quant_cell = [*quant_cell, (" ~", WARN)]
                         if reference_row:
                             quant_cell = [(text, REFERENCE) for text, _ in quant_cell]
                     else:
-                        branch = branch_text(last=bucket_index == len(SUMMARY_FIXED_BUCKETS) - 1)
+                        branch = branch_text(last=bucket_index == len(render_buckets) - 1)
                         quant_cell = [(branch, BRANCH)]
                     cells = _summary_grid_row(
                         entity,
                         bucket,
                         row,
                         show_ple,
+                        show_vram,
                         engine_index,
                         entity_placement,
                         quant_cell=quant_cell,
@@ -1480,6 +1609,7 @@ def summary_lines(history, width, *, sort="decode", base_only=False, summary_ple
                     "·",
                     None,
                     show_ple,
+                    show_vram,
                     engine_index,
                     entity_placement,
                     placeholder=True,
@@ -1524,7 +1654,7 @@ def summary_lines(history, width, *, sort="decode", base_only=False, summary_ple
     for entity in entities:
         if not entity.get("has_data"):
             continue
-        for bucket in SUMMARY_FIXED_BUCKETS:
+        for bucket in render_buckets:
             diffs = entity_diffs(entity, bucket)
             for key, _offset in SPLIT_COLUMNS:
                 diff = diffs.get(key)
@@ -1579,7 +1709,7 @@ def summary_lines(history, width, *, sort="decode", base_only=False, summary_ple
         def vertical_prepare(show_diffs):
             prepared = []
             for entity in entities:
-                diffs = {bucket: entity_diffs(entity, bucket) for bucket in SUMMARY_FIXED_BUCKETS}
+                diffs = {bucket: entity_diffs(entity, bucket) for bucket in render_buckets}
                 items = _summary_vertical_items(
                     entity,
                     show_ple,
@@ -1587,6 +1717,8 @@ def summary_lines(history, width, *, sort="decode", base_only=False, summary_ple
                     show_diffs=show_diffs,
                     diffs_by_bucket=diffs,
                     reference=is_reference(entity),
+                    buckets=render_buckets,
+                    show_vram=show_vram,
                 )
                 prepared.append((entity, items))
             return prepared
@@ -1643,13 +1775,20 @@ def history_lines(
     show_legacy=False,
     summary_ple="iq4_nl",
     glossary=True,
+    summary_protocol=None,
 ):
     rows = []
     if history.get("error"):
         return _history_error_rows(history, sort, width)
     if summary:
         return summary_lines(
-            history, width, sort=sort, base_only=base_only, summary_ple=summary_ple, glossary=glossary
+            history,
+            width,
+            sort=sort,
+            base_only=base_only,
+            summary_ple=summary_ple,
+            glossary=glossary,
+            summary_protocol=summary_protocol,
         )
     groups, measurements, sizes, model_has_sizes = _groups_and_measurements(
         history,

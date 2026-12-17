@@ -1,4 +1,4 @@
-infertop · History · Summary   PLE: IQ4_NL · Filter: all quants
+infertop · History · Summary   Protocol: legacy · PLE: IQ4_NL · Filter: all quants
                                            │         DECODE nospec          │          DECODE dflash2         │       PREFILL tok/s       │    ACCEPT avg    │                 COMPARISON               
                                            │ ────────────────────────────── │ ─────────────────────────────── │ ───────────────────────── │ ──────────────── │ ─────────────────────────────────────────
 QUANT              PLACE       BUCKET      │      START        NOW       Δ% │      START        NOW        Δ% │          ns           df2 │              df2 │       llama.cpp        Strata        Maya

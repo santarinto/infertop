@@ -18,4 +18,23 @@ CREATE TABLE IF NOT EXISTS runs(
     payload JSONB NOT NULL
 );
 COMMENT ON TABLE runs IS 'infertop schema_version=2';
+CREATE TABLE IF NOT EXISTS hw_facts(
+    host TEXT NOT NULL,
+    category TEXT NOT NULL,
+    metric TEXT NOT NULL,
+    value DOUBLE PRECISION NOT NULL,
+    unit TEXT NOT NULL,
+    device TEXT NOT NULL DEFAULT '',
+    payload_bytes BIGINT,
+    experiment_id TEXT NOT NULL,
+    measured_at TIMESTAMPTZ NOT NULL,
+    source_ref TEXT NOT NULL,
+    caveat TEXT NOT NULL DEFAULT '',
+    extra JSONB NOT NULL DEFAULT '{}'::jsonb,
+    CONSTRAINT hw_facts_natural_key UNIQUE NULLS NOT DISTINCT
+        (host, experiment_id, category, metric, device, payload_bytes, measured_at)
+);
+COMMENT ON TABLE hw_facts IS 'infertop hw schema_version=1';
+CREATE INDEX IF NOT EXISTS hw_facts_lookup_idx
+    ON hw_facts(host, category, experiment_id, device, metric);
 RESET ROLE;

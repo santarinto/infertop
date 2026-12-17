@@ -134,8 +134,12 @@ def _fail(error):
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="infertop", description=__doc__)
     argv = sys.argv[1:]
+    if argv[:1] == ["hw"]:
+        from infertop import hw_cli
+
+        return hw_cli.main(argv[1:])
+    parser = argparse.ArgumentParser(prog="infertop", description=__doc__)
     ingest = argv[:1] == ["ingest"]
     migrate_storage = argv[:1] == ["migrate-storage"]
     import_q4opt = argv[:1] == ["import-q4opt"]
@@ -227,6 +231,7 @@ def main():
         "infertop ingest [RUN_ID] [--backfill] stores completed runs; "
         "infertop import-q4opt imports q4opt panel results; "
         "infertop import-two-gpu imports two-GPU research cells (topology-aware); "
+        "infertop hw init|put|import-tsv|import-json|query|export manages hardware facts; "
         "infertop migrate-storage --from sqlite:PATH --to postgres copies history"
     )
     args = parser.parse_args(

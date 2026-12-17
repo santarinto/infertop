@@ -88,6 +88,7 @@ Or put the same values in `~/.config/infertop/config.toml` (see [Configuration](
 | `infertop ingest --manual JSON` | Record documented measurements without a raw run directory. |
 | `infertop import-q4opt [--q4opt-dir PATH]` | Idempotently import nightly q4opt panel benchmarks from the read-only source tree (default: `<root>/q4opt`). |
 | `infertop --q4opt` | q4opt summary screen sorted by decode (also `--plain`, `--json`; TUI page `6`). |
+| `infertop hw init\|put\|import-tsv\|import-json\|query\|export` | Structured hardware microbenchmark facts (`hw_facts`) in PostgreSQL. |
 
 The history screen uses one header line (`infertop · History · Summary` plus labelled state such as `Protocol: panel-engine_rc5-v1 · PLE: IQ4_NL · Filter: all quants`), a quant tree (`├─`/`└─`, ASCII `|-`/`` `- `` fallback) with the quant name only on the first bucket row, and an inverted status bar with highlighted contextual keys (only keys active on the current screen and summary/detailed mode are shown, e.g. `? Help`, `v View`, `t Protocol`, `e PLE` in summary). Summary merges imported q4opt panel results by default (`panel-engine_rc5-v1`), keeps START/NOW/Δ% isolated per protocol, shows VRAM when recorded (`experts in VRAM % · expert VRAM GiB`), and marks reduced-protocol rows with `~`; panel rows with one run show `START = NOW` and `Δ% = 0.0%`, and q4opt rows have no PLE field and are never hidden by the PLE filter. Use `t` in the TUI or `--summary-protocol NAME` to switch protocols. Model groups have a short model caption (`base model`, `fine-tune`, `via Maya`), a family line (`UD · Unsloth Dynamic`, `CYBER · sergiogmn`, `Maya · Maya-S24 / Maya-XS`, etc.), then the quant rows; Qwen4-35B-A3B also lists unmeasured `Q4_K_M`/`Q8_0` base placeholders with dashes. `COMPARISON` shows `decode / prefill` for llama.cpp, Strata and Maya on the same quant (decode prefers MTP/spec, else nospec; prefill is nospec) with `·` where no measurement exists. The reference row (the profile reference quant on `1gpu`, `PANEL`, current PLE) is marked `★` (ASCII `*`) and highlighted across the full table width with the soft `reference_bg` surface plus accent name; 16-color terminals use bold and `NO_COLOR` keeps bold + `★`. On narrow windows status-bar hints truncate from the tail while `? Help` stays visible; the full quant notation, column legend and symbols live in the help overlay.
 
@@ -130,6 +131,30 @@ The layout adapts to terminal size (minimum 50×10; wide dashboard from 136×32,
 - `llama-fresh/bench/summary_*.json` and `engine_rc5_panel_*.json`.
 
 Each unique `(engine, model, quant, mode)` pair is stored as one `kind="q4opt"` record, keyed deterministically so repeated imports update nothing. Records carry engine/model/quant/mode, prefill and decode ratio-of-sums and prompt medians, accept, placement/VRAM when available (Maya competitor runs read expert residency and expert-pool VRAM from their raw bench JSON/engine logs), protocol (`panel-engine_rc5-v1`), the `reduced` flag (warmup 1 + measured 1 round), and the relative `source_path`. Raw cell formats are aggregated with the same task-type weighted ratio-of-sums formula as the source reports. `infertop --q4opt` (or TUI page `6`) shows the raw flat table sorted by decode ratio-of-sums; `~` marks reduced-protocol rows. The History Summary screen (page `4`) aggregates the same records by quant: engine_rc5 fills the DECODE/PREFILL/ACCEPT columns, llama.cpp and Maya comparisons use the same-quant q4opt records as `decode / prefill` pairs, and other models appear as their own groups below Qwen4.
+
+## Hardware facts (`infertop hw`)
+
+`infertop hw` stores structured hardware specifications and stand microbenchmark facts in the PostgreSQL `hw_facts` table (schema version 1). The schema is created/ensured idempotently by `infertop hw init` and by every `hw` command; `infertop migrate-storage`/PostgreSQL history initialization also ensures it. Each fact has `host`, `category`, normalized snake_case `metric`, `value DOUBLE PRECISION`, `unit`, `device`, nullable `payload_bytes`, `experiment_id`, `measured_at TIMESTAMPTZ`, `source_ref`, `caveat` and `extra JSONB` (for p50/p95/OLS intercept/footprint/commit and other per-run metadata). A natural unique key on `(host, experiment_id, category, metric, device, payload_bytes, measured_at)` with `NULLS NOT DISTINCT` makes upserts idempotent.
+
+The commands require `storage = "postgres"` with `postgres_service` or `postgres_dsn` configured (or `--storage postgres --postgres-service NAME` / `--postgres-dsn DSN`):
+
+```bash
+infertop hw init
+infertop hw put --host stand-a --category sm_compute --metric mma_f16_dep1 \
+  --value 14.125 --unit cycles/op --device gpu0 --experiment EXP-005 \
+  --measured-at 2026-12-17T07:00:02Z --source-ref benchmarks/exp-005/gpu0/summary.tsv
+curl -s ... | infertop hw put   # or: infertop hw put - < fact.json
+infertop hw import-tsv summary.tsv --host stand-a --experiment EXP-005 --device gpu0 \
+  --measured-at 2026-12-17T07:00:02Z --source-ref benchmarks/exp-005/gpu0/summary.tsv \
+  --commit ba3cd10 --caveat "Synthetic 1 warp / 1 SM."
+infertop hw import-json facts.jsonl
+infertop hw query --category sm_cache_dram --experiment EXP-005 --tsv
+infertop hw query --host stand-a --metric 'pointer_chase*' --json
+infertop hw export --format markdown > hw.md
+infertop hw export --format json > hw.json
+```
+
+`query` filters by `--host`, `--category`, `--metric`, `--experiment` and `--device`; `--metric` is exact or supports `*`/`%` wildcards. Output is a human-readable table by default, or JSON array (`--json`) / TSV (`--tsv`) for scripts such as a roofline calculator. `export` produces a JSON summary (counts by category/experiment/host plus all facts) or a Markdown summary. `import-tsv` expects a microbenchmark `summary.tsv` with `category`, `series`, `variant`, `volume_name`, `volume_bytes`, `chain_length`, `verify_ok`, `series_slope_cycles_per_op`, `p50_cycles`, `p95_cycles`, `series_intercept_cycles`, footprint columns and `notes`; it skips rows with `verify_ok != 1` unless `--include-unverified`, maps `control`/`mma`/`ldmatrix` to `sm_compute` and `pointer_chase` to `sm_cache_dram` by default, and records all row columns plus `ols_intercept`/`footprint`/`commit` in `extra`. `import-json` accepts a JSON object, an array of objects, `{"facts": [...]}` or JSONL. `put` reads a single JSON fact from a file/stdin or builds one from flags.
 
 ## Run metadata (`meta.json`) for agents
 

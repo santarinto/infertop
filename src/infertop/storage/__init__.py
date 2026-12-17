@@ -4,16 +4,21 @@ from pathlib import Path
 
 from infertop import runtime
 from infertop.storage.base import SCHEMA_VERSION, Storage, encoded, payload_hash, upgrade_legacy
+from infertop.storage.hw import HW_SCHEMA_VERSION, HwStorage, PostgresHwStore, open_hw_store
 from infertop.storage.postgres import PostgresStorage
 from infertop.storage.sqlite import SQLiteStorage, clear_db_cache
 
 __all__ = [
+    "HW_SCHEMA_VERSION",
+    "HwStorage",
+    "PostgresHwStore",
     "PostgresStorage",
     "SCHEMA_VERSION",
     "SQLiteStorage",
     "Storage",
     "clear_db_cache",
     "encoded",
+    "open_hw_store",
     "open_storage",
     "payload_hash",
     "upgrade_legacy",

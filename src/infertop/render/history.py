@@ -1181,7 +1181,7 @@ HELP_SECTIONS = (
             "decode prefers MTP/spec, else nospec; prefill is nospec; · = no measurement; ~ = reduced protocol",
             "PANEL = Spec-Bench panel (14 prompts, up to 128 new tokens, median over repeats, ratio-of-sums)",
             "VRAM = experts in VRAM % · expert VRAM GiB where recorded; "
-            "~ = reduced protocol (warmup 1 + measured 1 round)",
+            "~ = short/reduced protocol (fewer than 3 measured rounds)",
             "★ (ASCII *) = reference row (profile reference quant, 1gpu, PANEL, current PLE)",
             "· = no measurement; — = one comparable run / no Δ; ≈ = different quant, approximate comparison; "
             "? = unknown; mixed = mixed placement; … = running has not measured yet",

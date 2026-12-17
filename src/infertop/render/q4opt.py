@@ -241,7 +241,8 @@ def q4opt_lines(data, width):
     reduced = sum(1 for record in records if record.get("reduced"))
     if reduced:
         legend = tr(
-            "{count} reduced-protocol rows (~): warmup 1 + measured 1 round, not directly comparable with 3-round rows",
+            "{count} reduced/short-protocol rows (~): fewer than 3 measured rounds, "
+            "not directly comparable with 3-round rows",
             count=reduced,
         )
         rows.extend([[(txt, DIM)] for txt, _c in wrapped(legend, width, DIM)])

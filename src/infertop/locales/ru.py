@@ -22,8 +22,12 @@ CATALOG: dict[str, str] = {
     "Q4OPT / panel benchmarks ({count} records, sorted by DECODE ratio-of-sums ↓)": (
         "Q4OPT / панельные бенчмарки ({count} записей, сортировка по DECODE ratio-of-sums ↓)"
     ),
-    "{count} reduced-protocol rows (~): warmup 1 + measured 1 round, not directly comparable with 3-round rows": (
-        "{count} строк с сокращённым протоколом (~): прогрев 1 + 1 замерный круг, напрямую не сравнимо с 3 кругами"
+    (
+        "{count} reduced/short-protocol rows (~): fewer than 3 measured rounds, "
+        "not directly comparable with 3-round rows"
+    ): (
+        "{count} строк с сокращённым/коротким протоколом (~): меньше 3 замерных кругов, "
+        "напрямую не сравнимо с 3 кругами"
     ),
     "No q4opt measurements (run: infertop import-q4opt)": (
         "Нет замеров q4opt (запустите: infertop import-q4opt)"
@@ -172,9 +176,12 @@ CATALOG: dict[str, str] = {
     "★ (ASCII *) = reference row (profile reference quant, 1gpu, PANEL, current PLE)": (
         "★ (ASCII *) = строка эталона (квант профиля, 1gpu, PANEL, текущий PLE)"
     ),
-    "VRAM = experts in VRAM % · expert VRAM GiB where recorded; ~ = reduced protocol (warmup 1 + measured 1 round)": (
+    (
+        "VRAM = experts in VRAM % · expert VRAM GiB where recorded; "
+        "~ = short/reduced protocol (fewer than 3 measured rounds)"
+    ): (
         "VRAM = эксперты в VRAM % · VRAM экспертов в GiB, где записано; "
-        "~ = сокращённый протокол (прогрев 1 + 1 замерный круг)"
+        "~ = короткий/сокращённый протокол (меньше 3 замерных кругов)"
     ),
     "base model": "базовая модель",
     "fine-tune": "файнтюн",
